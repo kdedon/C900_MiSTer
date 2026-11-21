@@ -97,6 +97,10 @@ without writes; nothing is copied to DDR memory. The disk LED stays on
 while writes are pending: wait for it to go out before ejecting or
 switching off, or the last writes are lost (docs/DECISIONS.md D-IMG-5).
 
+Floppy images are raw 512-byte blocks; the OSD lists `.img` files, so
+rename the zimmers.net `.bin` images. To install Coherent from the
+floppy set onto a blank hard disk, see docs/INSTALLING_COHERENT.md.
+
 ## Display card
 
 OSD Display Card: LR, HR, None or LC 8563 (8568 colour card, 64 KB,
