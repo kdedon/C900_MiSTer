@@ -2,7 +2,11 @@
 // boot ROM table (BIOS 00:434a), clears the CDR the way the BIOS does
 // (word 0x0720 per cidx), writes text, reads it back, and the bench then
 // captures two frames at ce_pix and checks:
-//   [1] H period 882 dots (98 x 9), V period 370 lines, DE 720 x 350
+//   [1] H period 882 dots (98 x 9), V period 370 lines, DE 720 x 350;
+//       Border On and Extended (the same window): the scaler window
+//       (blank on the syncs) 747 x 354, DE at (9, 3), VSYNC edges outside
+//       it; Border Off (HBlank = not DE, VBlank as On): the window is DE
+//       alone, VSYNC edges outside it
 //   [2] every displayed pixel against a reference built from the
 //       character ROM and the U22 closed forms plus the 6845 cursor (R10/R11 from the table)
 //   [3] /WAIT: every CDR access waits for the CPU slot, never longer
@@ -202,7 +206,9 @@ module tb_lr_card;
   logic        fb [0:349][0:719];
   int          vid_cyc = 0, hs_last = -1, vs_last = -1, hper = 0, vper = 0;
   int          x = 0, y = -1, de_w = 0, de_lines = 0, frames = 0;
-  logic        hs_q = 1'b0, vs_q = 1'b0, de_q = 1'b0, capturing = 1'b0;
+  int          wx = 0, wy = -1, win_lines = 0;
+  logic        hs_q = 1'b0, vs_q = 1'b0, de_q = 1'b0, win_q = 1'b0, capturing = 1'b0;
+  logic        win;
   logic        cpu_done = 1'b0, cap_started = 1'b0, cap_done = 1'b0;
   logic        enbl_cap;
 
@@ -222,16 +228,23 @@ module tb_lr_card;
           capturing = 1'b0;
           cap_done  = 1'b1;
           if (de_lines != 350) fail($sformatf("DE lines %0d, want 350", de_lines));
+          if (win_lines != 354) fail($sformatf("window lines %0d, want 354", win_lines));
         end
         if (cpu_done && !cap_started) begin
           capturing   = 1'b1;
           cap_started = 1'b1;
           enbl_cap  = ~dut.u_pix.fld_q[4];
         end
-        y = -1; de_lines = 0;
+        y = -1; de_lines = 0; wy = -1; win_lines = 0;
+      end
+      win = !hblank && !vblank;
+      if (cpu_done && (vsync != vs_q) && win) fail($sformatf("VSYNC edge inside the window at x %0d line %0d", wx, wy));
+      if (win && !win_q) begin
+        wy++; wx = 0;
       end
       if (de && !de_q) begin
         y++; x = 0; de_w = 0;
+        if (wx != 9 || wy != y + 3) fail($sformatf("DE at (%0d, %0d) in the window, want (9, %0d)", wx, wy, y + 3));
       end
       if (de) begin
         if (capturing && y >= 0 && y < 350 && x < 720) fb[y][x] = vid;
@@ -241,8 +254,15 @@ module tb_lr_card;
         de_lines++;
         if (de_w != 720) fail($sformatf("DE width %0d, want 720", de_w));
       end
-      if (de != ~(hblank | vblank)) fail("DE != ~(HBlank|VBlank)");
-      hs_q = hsync; vs_q = vsync; de_q = de;
+      if (de && !win) fail("DE outside the window");
+      if (de && vblank) fail("Border Off: DE inside VBlank");
+      if (cpu_done && (vsync != vs_q) && de) fail("Border Off: VSYNC edge inside DE");
+      if (win) wx++;
+      if (!win && win_q) begin
+        win_lines++;
+        if (cpu_done && wx != 747) fail($sformatf("window width %0d, want 747, line %0d", wx, wy));
+      end
+      hs_q = hsync; vs_q = vsync; de_q = de; win_q = win;
     end
   end
 
@@ -360,6 +380,7 @@ module tb_lr_card;
     end
 
     if (errors != 0) $fatal(1, "tb_lr_card: %0d failures", errors);
+    $display("Border Off 720 x 350, On and Extended 747 x 354 checked");
     $display("tb_lr_card: PASS");
     $finish;
   end

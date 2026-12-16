@@ -107,6 +107,11 @@ OSD Display Card: LR, HR, None or LC 8563 (8568 colour card, 64 KB,
 ports 0181H/0183H, ID C1 at 01FFH, polled, no interrupt). None leaves
 the slot empty and the video output black. Change, then Reset.
 
+OSD Border: Off (default) shows the picture alone; On shows the monitor
+margin around the HR mono and LR picture; Extended widens the HR mono
+margin to the card's full blanking (1080 x 864, 1.25x on 1080p; LR as
+On).
+
 ## Keyboard
 
 Every C900 key is on a US 104-key PC keyboard. F12 opens the OSD as in

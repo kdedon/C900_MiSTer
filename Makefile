@@ -62,6 +62,7 @@ tb:
 	$(MAKE) -C tb/ports
 	$(MAKE) -C tb/sdram
 	$(MAKE) -C tb/lr_display
+	$(MAKE) -C tb/hr_video
 	$(MAKE) -C tb/lc_display
 	$(MAKE) -C tb/dispram
 	$(MAKE) -C tb/core

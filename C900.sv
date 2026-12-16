@@ -52,7 +52,8 @@ assign BUTTONS   = 0;
 //   22:20   RAM card (non-stock): None, 2M, 4M, 8M, 15M
 //   23      serial mouse on U74 A (non-stock, hidden with HR)
 //   25:24   scale
-//   31:26   free
+//   27:26   border: Off, On, Extended
+//   31:28   free
 //   122:121 aspect ratio
 //////////////////////////////////////////////////////////////////
 
@@ -82,6 +83,7 @@ localparam CONF_STR = {
 	"-;",
 	"O[122:121],Aspect ratio,Original,Full Screen,[ARC1],[ARC2];",
 	"O[25:24],Scale,Normal,V-Integer,Narrower HV-Integer,Wider HV-Integer;",
+	"O[27:26],Border,Off,On,Extended;",
 	"-;",
 	"R[0],Reset;",
 	"v,13;",
@@ -603,13 +605,18 @@ speaker_audio u_speaker (.clk(clk_sys), .rst_n(rst_n), .spk_on(spk_on), .sample(
 assign CLK_VIDEO = clk_vid;
 
 wire       hr_ce, hr_hs, hr_vs, hr_hb, hr_vb;
+wire       hr_tall_v, bord0_v, bord1_v;
+c900_sync2 u_hr_tall_v (.clk(clk_vid), .d(cfg_hr_mode[0]), .q(hr_tall_v));
+c900_sync2 u_bord0_v (.clk(clk_vid), .d(status[26]), .q(bord0_v));
+c900_sync2 u_bord1_v (.clk(clk_vid), .d(status[27]), .q(bord1_v));
+wire       bord_off_v = ~bord0_v & ~bord1_v;
 wire [7:0] hr_r, hr_g, hr_b;
 `ifndef C900_NO_HR
 hr_video u_hr_video (
 	.clk(clk_sys), .ck24(hr_ck24), .colour(cfg_hr_mode[1]),
 	.hsync(hr_hsync), .vsync_n(hr_vsync_n), .de(hr_de), .de_dly(hr_de_dly), .vblank_n(hr_vblank_n),
 	.rgbi(hr_rgbi), .u104(hr_vout), .mono_en(hr_mono_en), .mono_i(hr_mono_i),
-	.clk_vid(clk_vid), .ce_pix(hr_ce), .r(hr_r), .g(hr_g), .b(hr_b),
+	.clk_vid(clk_vid), .tall(hr_tall_v), .border(~bord_off_v), .ext(bord1_v), .ce_pix(hr_ce), .r(hr_r), .g(hr_g), .b(hr_b),
 	.hs(hr_hs), .vs(hr_vs), .hblank(hr_hb), .vblank(hr_vb)
 );
 `else
@@ -664,7 +671,9 @@ wire [7:0] sl_g  = lc_v ? lc_g : lv;
 wire [7:0] sl_b  = lc_v ? lc_b : lv;
 wire       sl_hs = lc_v ? lc_hs : hsync;
 wire       sl_vs = lc_v ? lc_vs : vsync;
-wire       sl_hb = lc_v ? lc_hb : hblank;
+// LR border Off: the DISPTMG window alone.  Extended as On: the rest is
+// sync (retrace).
+wire       sl_hb = lc_v ? lc_hb : bord_off_v ? ~de : hblank;
 wire       sl_vb = lc_v ? lc_vb : vblank;
 
 wire [7:0] mix_r, mix_g, mix_b;
@@ -703,9 +712,14 @@ video_mixer #(.LINE_LENGTH(800), .HALF_DEPTH(0), .GAMMA(0)) video_mixer
 	.VGA_VS(VGA_VS), .VGA_HS(VGA_HS), .VGA_DE(mix_de)
 );
 
-// Original: the HR mono monitor face is 5:4, both mono modes fill it.
-wire [1:0] ar = status[122:121];
-wire       ar_54 = hr_v & ~hr_col_v;
+// Original: the HR mono window is the 5:4 monitor face; HR colour fills a
+// 4:3 face from its 656 x 400 window.  Border Off keeps the pixel shape:
+// HR 1024x800 square (32:25), LR 720 x 350 at 4:3 x (720/747) / (350/354).
+wire [1:0]  ar = status[122:121];
+wire        hr_sq = bord_off_v & ~hr_tall_v;
+wire        lr_off = bord_off_v & ~hr_v & ~lc_v & ~nc_v;
+wire [11:0] arx = hr_v ? (hr_col_v ? 12'd41 : hr_sq ? 12'd32 : 12'd5) : lr_off ? 12'd3776 : 12'd4;
+wire [11:0] ary = hr_v ? (hr_col_v ? 12'd30 : hr_sq ? 12'd25 : 12'd4) : lr_off ? 12'd2905 : 12'd3;
 
 video_freak video_freak
 (
@@ -718,8 +732,8 @@ video_freak video_freak
 	.VIDEO_ARX(VIDEO_ARX),
 	.VIDEO_ARY(VIDEO_ARY),
 	.VGA_DE_IN(mix_de),
-	.ARX((ar == 2'd0) ? (ar_54 ? 12'd5 : 12'd4) : {10'd0, ar - 2'd1}),
-	.ARY((ar == 2'd0) ? (ar_54 ? 12'd4 : 12'd3) : 12'd0),
+	.ARX((ar == 2'd0) ? arx : {10'd0, ar - 2'd1}),
+	.ARY((ar == 2'd0) ? ary : 12'd0),
 	.CROP_SIZE(12'd0),
 	.CROP_OFF(5'd0),
 	.SCALE({1'b0, status[25:24]})

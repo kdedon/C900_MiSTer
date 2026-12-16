@@ -152,20 +152,15 @@ module lr_pixel_path (
   assign glyph = u1_q[7];
   assign pix   = u22_f[5] | ((glyph & ~u22_f[6]) ^ ~u22_f[0]);
 
-  // Blanking for the platform's video path, from the 6845's pins: a line
-  // is horizontal blank wherever DISPTMG is Low; vertical blank runs from
-  // the HSYNC that ends a line without DISPTMG to the next DISPTMG.
-  // Justification: (reg-a) HSYNC at the last dot, DISPTMG seen this line.
-  logic hs_o_q, line_de_q;
+  // Blanking for the platform's video path, from the 6845's sync pins, as a
+  // CRT shows it: the porches are black border, the syncs are retrace.
+  // VSYNC is taken at the HSYNC rise: it rises at the first dot of a line,
+  // inside the scaler's window.
+  // Justification: (reg-a) HSYNC at the last dot.
+  logic hs_o_q;
   always_ff @(posedge clk_vid) begin
-    if (!rst_n) begin
-      hs_o_q    <= 1'b0;
-      line_de_q <= 1'b0;
-    end else if (dot_ce) begin
-      hs_o_q <= sb_c[1];
-      if (sb_c[1] && !hs_o_q) line_de_q <= 1'b0;
-      else if (sb_c[3])      line_de_q <= 1'b1;
-    end
+    if (!rst_n)      hs_o_q <= 1'b0;
+    else if (dot_ce) hs_o_q <= sb_c[1];
   end
 
   // Output register: the dot just ending; ce_pix marks the new value.
@@ -185,11 +180,12 @@ module lr_pixel_path (
         vid    <= sb_c[3] & pix;
         intens <= sb_c[3] & pix & u21_q[3];
         hsync  <= sb_c[1];
-        vsync  <= sb_c[0];
         de_out <= sb_c[3];
-        hblank <= ~sb_c[3];
-        if (sb_c[3])                          vblank <= 1'b0;
-        else if (sb_c[1] && !hs_o_q && !line_de_q) vblank <= 1'b1;
+        hblank <= sb_c[1];
+        if (sb_c[1] && !hs_o_q) begin
+          vsync  <= sb_c[0];
+          vblank <= sb_c[0];
+        end
       end
     end
   end
