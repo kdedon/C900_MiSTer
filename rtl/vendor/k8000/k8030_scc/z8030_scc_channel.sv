@@ -243,12 +243,23 @@ module z8030_scc_channel (
   assign trxc_up   = ~prev_trxc & trxc_in;
   assign brk_now   = reset_ch ? 1'b0 : rx_break;
 
+  // The transmitter's line: NRZI and FM drive the coded line in any x1
+  // mode; Send Break holds it Low; Loop Mode off loop passes RxD through.
+  logic        tx_out, rx_in;
+  assign tx_out = ((sdlc && wr[10][1] && !lp_on) ? rxd :
+                   (wr[10][6:5] != 2'd0 && (wr[4][3:2] == 2'b00 || wr[4][7:6] == 2'b00)) ? tx_line : txd_q)
+                  & ~tx_break;
+  // WR14 D4 Local Loopback feeds that line to the receiver, TxD still
+  // carrying it. D3 Auto Echo drives TxD from RxD and wins when both are
+  // set. The DPLL always listens to the RxD pin.
+  assign rx_in  = (wr[14][4] && !wr[14][3]) ? tx_out : rxd;
+
   logic        brg_edge, brg_lvl, tx_edge, tx_en, tx_par, tx_two_stop, tx_half_stop;
   logic [6:0]  cm;
   logic [3:0]  tx_bits;
   logic [7:0]  tx_mask;
   logic [2:0]  cmd;
-  logic        auto_en;
+  logic        auto_en, dcd_off;
   logic        rx_edge, rx_par;
   logic [3:0]  rx_bits;
   logic [6:0]  rx_mid;
@@ -374,7 +385,7 @@ module z8030_scc_channel (
     rx_fill = 8'h00; rx_data = 8'h00; rx_push = 1'b0;
     tx_two_stop = 1'b0; tx_half_stop = 1'b0;
     brg_edge = 1'b0; brg_lvl = 1'b0; tx_edge = 1'b0; tx_en = 1'b0; tx_par = 1'b0;
-    cm = 7'd1; tx_bits = 4'd8; tx_mask = 8'hFF; auto_en = 1'b0;
+    cm = 7'd1; tx_bits = 4'd8; tx_mask = 8'hFF; auto_en = 1'b0; dcd_off = 1'b0;
     cmd = wr_data[5:3];
 
     if (reset_ch) begin
@@ -623,9 +634,11 @@ module z8030_scc_channel (
         endcase
       end
 
-      // Auto Enables: /CTS gates the start of each character.
+      // Auto Enables: /CTS gates the start of each character, /DCD the
+      // receiver. Local Loopback ignores both, Auto Echo ignores /CTS.
       auto_en = n_wr[3][5];
-      tx_en   = n_wr[5][3] && !(auto_en && !cts_now);
+      tx_en   = n_wr[5][3] && !(auto_en && !cts_now && n_wr[14][4:3] == 2'b00);
+      dcd_off = auto_en && !dcd_now && !n_wr[14][4];
       case (n_wr[4][7:6])
         2'd0:    cm = 7'd1;
         2'd1:    cm = 7'd16;
@@ -861,9 +874,9 @@ module z8030_scc_channel (
       // The bit a receive edge would decode: the first-half sample never
       // lands on the same PCLK as a receive edge.
       case (enc)
-        2'd0:    rx_dec = rxd;
-        2'd1:    rx_dec = rxd == rx_prev;
-        default: rx_dec = (rxd != rx_prev) == (enc == 2'd2);
+        2'd0:    rx_dec = rx_in;
+        2'd1:    rx_dec = rx_in == rx_prev;
+        default: rx_dec = (rx_in != rx_prev) == (enc == 2'd2);
       endcase
       // The repeated line bypasses the encoder.
       lp_rep = sd_mode && (n_wr[10][1] || n_lp_on) && !n_lp_send;
@@ -878,10 +891,10 @@ module z8030_scc_channel (
         end else if (tx_mid && !lp_rep && enc[1] && n_tx_raw == (enc == 2'd2)) begin
           n_tx_line = ~n_tx_line;
         end
-        if (rx_half && enc[1]) n_rx_prev = rxd;
-        if (rx_edge && enc == 2'd1) n_rx_prev = rxd;
+        if (rx_half && enc[1]) n_rx_prev = rx_in;
+        if (rx_edge && enc == 2'd1) n_rx_prev = rx_in;
       end
-      rxa = (enc != 2'd0 && cm == 7'd1) ? rx_dec : rxd;
+      rxa = (enc != 2'd0 && cm == 7'd1) ? rx_dec : rx_in;
       case (n_wr[3][7:6])
         2'd0:    rx_bits = 4'd5;
         2'd1:    rx_bits = 4'd7;
@@ -897,7 +910,7 @@ module z8030_scc_channel (
       // assembler 10 bits late.
       if (rx_edge && sd_mode) begin
         n_lp_bit = rxd;
-        if (!n_wr[3][0] || (auto_en && !dcd_now)) begin
+        if (!n_wr[3][0] || dcd_off) begin
           if (!n_sd_hunt) begin
             n_sd_hunt = 1'b1;
             if (n_wr[15][4]) `SCC_EXT_RAISE
@@ -977,7 +990,7 @@ module z8030_scc_channel (
       // bits). The CRC checker runs 16 bits behind the line, its enable
       // taken at each load for the character before.
       if (rx_edge && bs_mode) begin
-        if (!n_wr[3][0] || (auto_en && !dcd_now)) begin
+        if (!n_wr[3][0] || dcd_off) begin
           if (!n_sd_hunt) begin
             n_sd_hunt = 1'b1;
             if (n_wr[15][4] && !bs_ext) `SCC_EXT_RAISE
@@ -1038,7 +1051,7 @@ module z8030_scc_channel (
         end
 
         // Disabled (or /DCD High under Auto Enables): held idle.
-        if (!n_wr[3][0] || (auto_en && !dcd_now)) begin
+        if (!n_wr[3][0] || dcd_off) begin
           n_rx_state = RX_IDLE; n_rx_sub_count = 7'd0; n_rx_bit_count = 4'd0;
           n_rx_shift = 8'h00; n_rx_shift_err = 3'b000;
         end else begin
@@ -1204,11 +1217,7 @@ module z8030_scc_channel (
     end
   end
 
-  // NRZI and FM drive the coded line in any x1 mode; Send Break holds TxD Low.
-  // Loop Mode off loop passes RxD straight through.
-  assign txd = ((sdlc && wr[10][1] && !lp_on) ? rxd :
-                (wr[10][6:5] != 2'd0 && (wr[4][3:2] == 2'b00 || wr[4][7:6] == 2'b00)) ? tx_line : txd_q)
-               & ~tx_break;
+  assign txd = wr[14][3] ? rxd : tx_out;
   assign trxc_out_level = trxc_out_lvl;
   assign rts_n          = ~wr[5][1] & ~rts_hold;
   assign dtr_n          = ~wr[5][7];

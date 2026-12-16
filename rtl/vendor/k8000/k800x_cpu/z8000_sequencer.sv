@@ -641,11 +641,13 @@ module z8000_sequencer
   // Interrupt samples. An entry samples at its end, so a request its new
   // FCW enables follows at once; none in an instruction that traps after
   // its IF1.
-  // A block element ends here (its repeated part's last cycle).
+  // A block element ends here (its repeated part's last cycle). A single
+  // form has no repeated part.
   logic smp_ok, elem_end;
   assign smp_ok   = !trap_q;
   assign elem_end = prog_on && dec_valid && dec_blk && (bus_done || i2_q) &&
-                    rep_end && link_q.next_more <= pos_q;
+                    rep_end && link_q.next_more <= pos_q &&
+                    link_q.next_more != link_q.next_done;
   assign smp_iop  = prog_on && i2_q;
   assign smp_end  = smp_ok && ((cyc_on && bus_done && (at_last_d || abt_q)) || (smp_iop && at_last));
   assign smp_elem = smp_ok && elem_end && more;
