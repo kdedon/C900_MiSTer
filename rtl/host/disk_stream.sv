@@ -193,7 +193,9 @@ module disk_stream
   always_ff @(posedge clk)
     for (int s = 0; s < NSLOT; s++)
       if (mnt_ev[s]) begin
-        nblk_q[s] <= (img_size[40:29] != 12'd0) ? {LW{1'b1}} : img_size[28:9] + {19'd0, |img_size[8:0]};
+        // saturates: a partial last block below 512 MB must not wrap to 0
+        nblk_q[s] <= (img_size[40:29] != 12'd0 || (&img_size[28:9] && |img_size[8:0])) ? {LW{1'b1}} :
+                     img_size[28:9] + {19'd0, |img_size[8:0]};
         size_q[s] <= img_size[40:0];
       end
 
@@ -512,7 +514,9 @@ module disk_stream
             if (d_buff_addr[1:0] == 2'd1) d_fl <= d_buff_din[d_slot][7:6] != 2'b00;
             if (d_buff_addr == 9'd511) begin
               d_st <= D_END;
-              if (d_img && !ro_q[d_slot] && u_base[d_slot] + {{(LW-8){1'b0}}, d_ib} < nblk_q[d_slot]) begin
+              // u_val drops on a mount during the job: the block belongs to the old image
+              if (d_img && u_val[d_slot] && !mnt_ev[d_slot] && !ro_q[d_slot] &&
+                  u_base[d_slot] + {{(LW-8){1'b0}}, d_ib} < nblk_q[d_slot]) begin
                 dw_mark[d_slot] <= 1'b1;
                 dw_blk <= d_ib;
               end
