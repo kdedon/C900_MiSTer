@@ -1,4 +1,4 @@
-/ ndprog: run by ndhook at segment 0x32, on the BIOS's stack.
+/ ndprog: run by ndhook at segment 0x32 (ndle: by the BIOS at 0x30), on the BIOS's stack.
 	.globl	SS
 SS	=	0x3f3f
 	.shri

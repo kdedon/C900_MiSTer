@@ -1,7 +1,8 @@
 # The LANCE card's boot ROM: build/boot2.rom, for the core's folder.
 #
 #   make          build/boot2.rom (and build/ndrom.out, the link)
-#   make test     build/ndhook.out, ndprog.out and ndbig.bin for tb/core netrom.sh
+#   make test     build/ndhook.out, ndprog.out and ndbig.bin for tb/core netrom.sh,
+#                 and ndle.out (ndprog for the BIOS's own (le) boot)
 #   make clean
 #
 # TC: the Z8001 cross toolchain's build directory (as-z8001, ld-z8001,
@@ -44,14 +45,17 @@ $(B)/%.o: %.s | $(B)
 	$(AS) -g -o $@ $<
 
 # A stand-in for the BIOS hook, booted by (le), the boot file it loads
-# and a large file.
-test: $(B)/boot2.rom $(B)/ndhook.out $(B)/ndprog.out $(B)/ndbig.bin
+# and a large file.  ndle.out: the boot file at the BIOS's load segment.
+test: $(B)/boot2.rom $(B)/ndhook.out $(B)/ndprog.out $(B)/ndbig.bin $(B)/ndle.out
 
 $(B)/ndhook.out: $(B)/hookcrt.o $(B)/hook.o
 	$(LD) -i -L -e start -R 0x30000000 -o $@ $^
 
 $(B)/ndprog.out: $(B)/progcrt.o $(B)/prog.o
 	$(LD) -i -L -e start -R 0x32000000 -o $@ $^
+
+$(B)/ndle.out: $(B)/progcrt.o $(B)/prog.o
+	$(LD) -i -L -e start -R 0x30000000 -o $@ $^
 
 $(B)/hook.o $(B)/prog.o: $(B)/%.o: test/%.c nd.h | $(B)
 	$(CC0) $(VAR) $< $(B)/$*.z0 -I. > $(B)/$*.log 2>&1 || (cat $(B)/$*.log; exit 1)
