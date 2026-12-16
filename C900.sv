@@ -64,8 +64,8 @@ assign VIDEO_ARY = (ar == 2'd0) ? 13'd3 : 13'd0;
 localparam CONF_STR = {
 	"C900;UART9600:4800:2400:1200:300;",
 	"-;",
-	"S0,IMG,Floppy 0;",
-	"S1,IMG,Floppy 1;",
+	"S0,IMGBIN,Floppy 0;",
+	"S1,IMGBIN,Floppy 1;",
 	"S2,IMGHDF,Hard Disk 0;",
 	"S3,IMGHDF,Hard Disk 1;",
 	"-;",

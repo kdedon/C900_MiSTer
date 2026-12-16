@@ -15,9 +15,8 @@ work at 6 MHz.
 | Coherent.0.7.3.Vol3.bin | /etc, /lib, /usr |
 
 The `.bin` files are raw floppy images (512-byte blocks), which is what
-the core expects. The OSD lists only `.img` files: rename them, for
-example `Vol1.Hi.Res.img`. Some are a few bytes short of a whole block;
-use them as they are.
+the core expects; the OSD lists them as they are. Some are a few bytes
+short of a whole block; use them as they are.
 
 ## Before you start
 
