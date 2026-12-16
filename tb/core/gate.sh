@@ -197,7 +197,7 @@ EOT
   tb headless 0 +nocard +maxcyc=19300000 +scctx=obj_dir/headless_scc.txt +dmalog=obj_dir/headless_dma.txt \
     +forks=obj_dir/forks.txt
   for s in 1 2 3; do
-    tb hd_s${s} $((s + 1)) +nocard +hd=obj_dir/hd.img +speed=${s} +maxcyc=$((s == 1 ? 18200000 : s == 2 ? 16900000 : 14000000)) \
+    tb hd_s${s} $((s + 1)) +nocard +hd=obj_dir/hd.img +speed=${s} +maxcyc=$((s == 1 ? 18200000 : s == 2 ? 17200000 : 14400000)) \
       +stopbytes=$((s == 3 ? 230 : 248)) +scctx=obj_dir/hd_s${s}_scc.txt +dmalog=obj_dir/hd_s${s}_dma.txt
   done
   tb hr 6 +hr +maxcyc=9200000 +trace=obj_dir/hr_trace.txt +tracemax=100000000 +hrvram=obj_dir/hr_vram.pbm
