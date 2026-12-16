@@ -107,6 +107,27 @@ OSD Display Card: LR, HR, None or LC 8563 (8568 colour card, 64 KB,
 ports 0181H/0183H, ID C1 at 01FFH, polled, no interrupt). None leaves
 the slot empty and the video output black. Change, then Reset.
 
+## Keyboard
+
+Every C900 key is on a US 104-key PC keyboard. F12 opens the OSD as in
+other cores. C900 keys without a PC counterpart:
+
+| C900 key | PC key |
+|---|---|
+| F11 Help | F11 |
+| F12 Clear/Home | End |
+| F13 Pop/Push | PgDn |
+| F14 Screen/Print | PrtSc |
+| F15 Stop/Continue | Scroll Lock |
+| CE/PF1, PF2 | Num Lock, Menu |
+| W1, W2, W3 | Insert, Home, PgUp |
+
+The C900 keypad "." types "00" under Coherent; PF2 types ".".
+
+![PC keyboard to C900 keys](docs/img/keymap-c900.png)
+
+Generated from rtl/host/ps2_kbd_matrix.sv by scripts/gen_kbd_img.py.
+
 ## Memory
 
 OSD Motherboard RAM: 1M (default) or 512K. Page 1 RAM card (non-stock):

@@ -3,12 +3,12 @@
 // taken to its PC XT make code and from there to the first matrix slot the
 // keyboard firmware's scancode table (0x0F8C) gives that code.  Shift,
 // CapsLock, Ctrl and Alt are the keyboard's separate modifier inputs (both
-// Ctrl keys -> Ctrl, both Alt keys -> LAlt).  The E0 cursor keys, Delete,
-// keypad / and keypad Enter, and the keypad '.', reach the C900's own keys
-// (codes 0x5F-0x62, 0x55, 0x5A, 0x5E, 0x59).  The other E0 navigation keys
-// and PrtSc are the XT keypad keys they replaced.  Codes 0x53 (keypad 00), 0x54
-// (Help) and 0x5B-0x5D (W1-W3) have no PC key and are not reachable.  While
-// the OSD is open every key is released and events are ignored.
+// Ctrl keys -> Ctrl, both Alt keys -> LAlt).  C900-only keys: cursor
+// keys, Delete, keypad / and Enter on the PC's; Help on F11; CE/PF1 on
+// Num Lock; PF2 on Menu; W1-W3 on Insert/Home/PgUp; Clear/Home and
+// Pop/Push on End/PgDn; Screen/Print on PrtSc.  F12 and the Win keys are
+// left to the OSD.  Pause sends no break and is unused.  While the OSD
+// is open every key is released and events are ignored.
 //
 // The firmware scans every 20 ms: it reads the modifier pins just after
 // PC5 rises, then strobes columns PB0..PC4 Low one at a time, and reports
@@ -56,7 +56,6 @@ module ps2_kbd_matrix #(
       {1'b0, 8'h04}: begin hit = 1'b1; idx = 7'd34; end  // XT 3D
       {1'b0, 8'h05}: begin hit = 1'b1; idx = 7'd18; end  // XT 3B
       {1'b0, 8'h06}: begin hit = 1'b1; idx = 7'd26; end  // XT 3C
-      {1'b0, 8'h07}: begin hit = 1'b1; idx = 7'd95; end  // XT 58
       {1'b0, 8'h09}: begin hit = 1'b1; idx = 7'd90; end  // XT 44
       {1'b0, 8'h0A}: begin hit = 1'b1; idx = 7'd74; end  // XT 42
       {1'b0, 8'h0B}: begin hit = 1'b1; idx = 7'd58; end  // XT 40
@@ -117,14 +116,14 @@ module ps2_kbd_matrix #(
       {1'b0, 8'h6B}: begin hit = 1'b1; idx = 7'd57; end  // XT 4B
       {1'b0, 8'h6C}: begin hit = 1'b1; idx = 7'd97; end  // XT 47
       {1'b0, 8'h70}: begin hit = 1'b1; idx = 7'd14; end  // XT 52
-      {1'b0, 8'h71}: begin hit = 1'b1; idx = 7'd87; end  // C900 59
+      {1'b0, 8'h71}: begin hit = 1'b1; idx = 7'd6; end  // XT 53
       {1'b0, 8'h72}: begin hit = 1'b1; idx = 7'd41; end  // XT 50
       {1'b0, 8'h73}: begin hit = 1'b1; idx = 7'd0; end  // XT 4C
       {1'b0, 8'h74}: begin hit = 1'b1; idx = 7'd73; end  // XT 4D
       {1'b0, 8'h75}: begin hit = 1'b1; idx = 7'd89; end  // XT 48
       {1'b0, 8'h76}: begin hit = 1'b1; idx = 7'd10; end  // XT 01
-      {1'b0, 8'h77}: begin hit = 1'b1; idx = 7'd40; end  // XT 45
-      {1'b0, 8'h78}: begin hit = 1'b1; idx = 7'd32; end  // XT 57
+      {1'b0, 8'h77}: begin hit = 1'b1; idx = 7'd95; end  // C900 58
+      {1'b0, 8'h78}: begin hit = 1'b1; idx = 7'd88; end  // C900 54
       {1'b0, 8'h79}: begin hit = 1'b1; idx = 7'd71; end  // XT 4E
       {1'b0, 8'h7A}: begin hit = 1'b1; idx = 7'd33; end  // XT 51
       {1'b0, 8'h7B}: begin hit = 1'b1; idx = 7'd9; end  // XT 4A
@@ -132,19 +131,20 @@ module ps2_kbd_matrix #(
       {1'b0, 8'h7D}: begin hit = 1'b1; idx = 7'd2; end  // XT 49
       {1'b0, 8'h7E}: begin hit = 1'b1; idx = 7'd48; end  // XT 46
       {1'b0, 8'h83}: begin hit = 1'b1; idx = 7'd7; end  // XT 41
+      {1'b1, 8'h2F}: begin hit = 1'b1; idx = 7'd87; end  // C900 59
       {1'b1, 8'h4A}: begin hit = 1'b1; idx = 7'd79; end  // C900 5A
       {1'b1, 8'h5A}: begin hit = 1'b1; idx = 7'd1; end  // C900 5E
-      {1'b1, 8'h69}: begin hit = 1'b1; idx = 7'd15; end  // XT 4F
+      {1'b1, 8'h69}: begin hit = 1'b1; idx = 7'd24; end  // C900 56
       {1'b1, 8'h6B}: begin hit = 1'b1; idx = 7'd72; end  // C900 60
-      {1'b1, 8'h6C}: begin hit = 1'b1; idx = 7'd97; end  // XT 47
-      {1'b1, 8'h70}: begin hit = 1'b1; idx = 7'd14; end  // XT 52
+      {1'b1, 8'h6C}: begin hit = 1'b1; idx = 7'd47; end  // C900 5C
+      {1'b1, 8'h70}: begin hit = 1'b1; idx = 7'd39; end  // C900 5B
       {1'b1, 8'h71}: begin hit = 1'b1; idx = 7'd98; end  // C900 55
       {1'b1, 8'h72}: begin hit = 1'b1; idx = 7'd56; end  // C900 62
       {1'b1, 8'h74}: begin hit = 1'b1; idx = 7'd64; end  // C900 61
       {1'b1, 8'h75}: begin hit = 1'b1; idx = 7'd80; end  // C900 5F
-      {1'b1, 8'h7A}: begin hit = 1'b1; idx = 7'd33; end  // XT 51
-      {1'b1, 8'h7C}: begin hit = 1'b1; idx = 7'd103; end  // XT 37
-      {1'b1, 8'h7D}: begin hit = 1'b1; idx = 7'd2; end  // XT 49
+      {1'b1, 8'h7A}: begin hit = 1'b1; idx = 7'd32; end  // C900 57
+      {1'b1, 8'h7C}: begin hit = 1'b1; idx = 7'd40; end  // C900 45
+      {1'b1, 8'h7D}: begin hit = 1'b1; idx = 7'd55; end  // C900 5D
       default: ;
     endcase
   end
