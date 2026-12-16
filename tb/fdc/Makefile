@@ -1,5 +1,5 @@
 # Floppy board benches.
-#   make         fdlseek
+#   make         fdlseek, fdmount
 #   make lint    lint tb_fdboard
 #   make board ROM1=<boot1.rom>   build obj_dir/tb_fdboard (the board's
 #            firmware reading through the 8716) and time reads in zones 0 and 3
@@ -8,13 +8,14 @@
 #            (about an hour)
 #   make fdlseek one fd_layout reseeking with late grants against one that
 #            never reseeks
+#   make fdmount fd_media drops a write not yet taken at its drive's mount
 ROOT := ../..
 include $(ROOT)/sources.mk
 FD   := $(ROOT)/rtl/fdc
 SRCS := $(FD)/fd_pkg.sv $(FD)/fd_layout.sv $(FD)/fd_head.sv $(FD)/fd_raw.sv $(FD)/fd_scan.sv \
         $(FD)/fd_media.sv $(FD)/fd_drive.sv $(ROOT)/rtl/host/disk_stream.sv
-.PHONY: all board fdwrite fdlseek lint clean need_rom1
-all: fdlseek
+.PHONY: all board fdwrite fdlseek fdmount lint clean need_rom1
+all: fdlseek fdmount
 
 need_rom1:
 	@[ -f "$(ROM1)" ] || { echo "ROM1=<boot1.rom> needed (scripts/make_boot_rom.sh)"; exit 1; }
@@ -52,6 +53,13 @@ obj_dir/tb_fdlseek: tb_fdlseek.cpp fdl_pair.sv $(FD)/fd_pkg.sv $(FD)/fd_layout.s
 	verilator --cc --exe --build -O2 -Wno-fatal --x-assign fast --x-initial unique -j 2 \
 	  --top-module fdl_pair --Mdir obj_dir/fdlseek -o ../tb_fdlseek \
 	  $(FD)/fd_pkg.sv $(FD)/fd_layout.sv fdl_pair.sv $(CURDIR)/tb_fdlseek.cpp > /dev/null 2>&1
+
+fdmount: obj_dir/tb_fdmount
+	./obj_dir/tb_fdmount
+
+obj_dir/tb_fdmount: tb_fdmount.sv $(FD)/fd_pkg.sv $(FD)/fd_media.sv
+	verilator --binary --timing -Wno-fatal --x-initial unique --top-module tb_fdmount --Mdir obj_dir/fdmount \
+	  -o ../tb_fdmount $(FD)/fd_pkg.sv $(FD)/fd_media.sv tb_fdmount.sv > /dev/null
 
 clean:
 	rm -rf obj_dir

@@ -180,6 +180,20 @@ module c900_hdc_card (
     end
     assign drv_mount = (img_busy_q & ~img_busy) | eject_q;
 
+    // A write the drive still holds from the old medium is dropped: no
+    // write goes out from the mount until the drive has taken it.
+    logic drv_mount_q, wr_hold_q;
+    always_ff @(posedge clk) begin
+      if (!rst_n) begin
+        drv_mount_q <= 1'b0;
+        wr_hold_q   <= 1'b0;
+      end else begin
+        drv_mount_q <= drv_mount;
+        if (img_mounted[k])   wr_hold_q <= 1'b1;
+        else if (drv_mount_q) wr_hold_q <= 1'b0;
+      end
+    end
+
     drive_st506 u_drive (
       .clk(clk), .rst_n(rst_n), .step_en(step_en), .sel(ds[k]), .step(step), .dirin(dirin),
       .head(hs), .wg(wg), .rwc(rwc), .wmfm(wmfm), .rmfm(d_rmfm[k]), .drdy(d_drdy[k]), .sc(d_sc[k]),
@@ -193,7 +207,7 @@ module c900_hdc_card (
 
     assign sd_lba[k] = img_busy ? probe_lba : drv_lba;
     assign sd_rd[k]  = img_busy ? probe_rd  : drv_rd;
-    assign sd_wr[k]  = ~img_busy & ~img_ro & drv_wr;
+    assign sd_wr[k]  = ~img_busy & ~img_ro & ~wr_hold_q & drv_wr;
     assign sd_fmt[k] = ~img_busy & drv_fmt;
     // 512-byte sectors: a cylinder is heads x spt blocks
     assign drv_bpc[k] = (img_busy || !img_present) ? 12'd0 : 12'(img_heads * img_spt);

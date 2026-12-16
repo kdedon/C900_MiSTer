@@ -18,7 +18,8 @@
 // head buffer slot holding that track and side; `cm_busy` stays high
 // until they are back.
 //
-// Jobs for a drive without a medium complete at once without a transfer.
+// Jobs for a drive without a medium complete at once without a transfer,
+// as does a write not yet taken when its drive gets a new medium.
 `default_nettype none
 
 module fd_media
@@ -403,11 +404,13 @@ module fd_media
         EIdle: if (pk_v) begin
           jt_q <= pk_t;  jd_q <= pk_d;  jwr_q <= pk_wr;  jk_q <= pk_k;  jl_q <= pk_l;  jlba_q <= pk_lba;  jscr_q <= pk_scr;
           jck_q <= 8'h07;  jcan_q <= 1'b0;  fav_q <= 1'b0;
-          es_q <= present[pk_d] ? EReq : ESkip;
+          // a write not yet taken when its drive gets a new medium is dropped
+          es_q <= present[pk_d] && !(pk_wr && mount_ev[pk_d]) ? EReq : ESkip;
         end
         EReq: begin
           req_q <= 1'b1;
           if (ack_c && !ackq_q) begin req_q <= 1'b0; es_q <= EXfer; end
+          else if (jwr_q && mount_ev[jd_q]) begin req_q <= 1'b0; es_q <= ESkip; end
         end
         EXfer: if (!ack_c) es_q <= EIdle;
         ESkip: es_q <= EIdle;
