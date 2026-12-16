@@ -328,10 +328,11 @@ module c900_mainboard
   // CLK is the Z8001's net (U1.35, U2.36).  The Z8010 takes the offset
   // and status at its /AS rise (data sheet p.571).
 
+  // DMASYNC follows the CPU's /BUSACK (a wire on the board; R9 pulls it High).
   z8010_mmu u2_mmu (
     .clk(clk), .clk_in(cpu_clk_rise), .reset_n(board_reset_n),
     .ad(mmu_ad[15:8]), .sn(cpu_sn), .st(m_st_w), .as_n(m_as_w), .ds_n(m_ds_w), .r_w(m_r_w_w), .n_s(n_s_w),
-    .cs_n(mmu_cs_n), .dmasync(1'b0),
+    .cs_n(mmu_cs_n), .dmasync(cpu_busack_n),
     .pa(mmu_pa), .pa_drive(mmu_pa_drive), .segt_n(segt_n), .sup_n(mmu_sup_n),
     .data(mmu_data), .data_drive(mmu_data_drive)
   );
