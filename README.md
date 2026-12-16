@@ -166,6 +166,15 @@ Full Quartus compile in the pinned Quartus Lite 17.0.2 Docker image, or
 `output_files/C900.rbf` and `output_files/summary.txt`. Results go in
 docs/BUILD_STATUS.md.
 
+## License
+
+The core's own files are licensed under the GNU General Public License,
+version 2 or (at your option) any later version (LICENSE). Some vendored
+files are GPL version 3 or later: rtl/vendor/sdram/sdram.sv and, in sys/,
+hps_io.sv, ddr_svc.sv, scandoubler.v and sd_card.sv. A core built from
+this repository (the .rbf) is therefore distributed under GPL version 3.
+Sources and commits of vendored files: rtl/vendor/MANIFEST.txt.
+
 ## AI disclosure
 
 This core was developed with AI assistance (Claude, by Anthropic): writing and reviewing the RTL, simulation benches and documentation, analysing the original software, and running the hardware tests. Hardware results were checked on a real DE10-Nano.
