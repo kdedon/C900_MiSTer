@@ -114,7 +114,7 @@ CPU speed grades, for the OSD CPU Clock option (README, CPU clock):
 - 48 MHz, NON-STOCK, INVENTED: a CPU edge every master clock; nothing a
   real C900 could do. Known residuals: single-step counts twice, an
   aborted fetch waits one master clock more, memory-cycle strobe widths
-  await a decision [DEC D-CLK-9, D-CLK-14; ROADMAP].
+  await a decision [DEC D-CLK-9, D-CLK-14].
 
 ## 3. CPU, MMU and bus
 

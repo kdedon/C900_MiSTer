@@ -145,10 +145,31 @@ shorter by whole blocks while `df` counts every block (MiSTer
 Cause: INFERRED, no RTL fault found: a race in the kernel between
 `sync` (or `/etc/update`) and a write that is still growing the file;
 the inode is written with the old size and never again (theory/FLOWS.md
-sec. 3; ROADMAP). Expected on a real C900 too; OPEN.
+sec. 3). Expected on a real C900 too; OPEN.
 
 What to do: do not `sync` while a copy to a floppy runs; let `cp`
 finish, then `sync` and `umount`, and check the size.
+
+### Z8070 FPU at 48 MHz corrupts stores
+
+Symptom: at the 48 MHz CPU clock, a store issued while the FPU is busy
+can lose its first word, which corrupts data.
+
+What to do: do not run the FPU at 48 MHz.
+
+### No networking under Coherent
+
+Symptom: the LANCE card is present, but Coherent has no `/dev/eth0`.
+
+Cause: the card is built; Coherent 0.7.3 has no driver for it yet.
+
+What to do: nothing; use the serial line or disk images to move files.
+
+### Unconfirmed behaviour reports
+
+Some reports await confirmation on a real C900: the HR stuck arrow and
+the white band at login. They may be real-machine behaviour or core
+faults.
 
 ## Newer kernels
 

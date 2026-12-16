@@ -59,8 +59,7 @@ and the chip files say only how the C900 uses them.
   the RTL win.
 - [../EXPANSIONS.md](../EXPANSIONS.md): stock and NON-STOCK options and
   their build state.
-- [../ROADMAP.md](../ROADMAP.md): open work.
-- [../BUILD_STATUS.md](../BUILD_STATUS.md): timing rule and fits.
+- [../KNOWN_ISSUES.md](../KNOWN_ISSUES.md): what a user meets.
 
 ## OPEN questions, collected
 
