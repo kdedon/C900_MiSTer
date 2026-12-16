@@ -249,6 +249,14 @@ Any but None fits the LANCE card (Am7990). Its frames pass through a ring
 in DDR memory to Main, which bridges them to that MiSTer interface. Card
 boot ROM: `boot2.rom`.
 
+The bridge needs the network Main, `releases/MiSTer_gennet` (Main_MiSTer
+branch `generic-net`). Copy it to `/media/fat` and add to `MiSTer.ini`:
+
+```
+[C900]
+main=MiSTer_gennet
+```
+
 Changes take effect after reset.
 
 ## Lint
