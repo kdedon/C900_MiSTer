@@ -14,6 +14,8 @@
 //   go_hr_tx.md5 re-recorded with the Z8000 model's segmented LDA bit 15 fix
 //   and again with the PC keeping bit 15 of its last segment word (pushed
 //   PC segment words carry it)
+//   go_headless_dma.txt, go_hd_*, go_fd_* re-recorded with the first T1
+//   after a bus grant two clocks after /BUSACK rises
 //   The Z8000 model still clears the low byte of a short segmented LDA's
 //   segment word, which the CPU keeps; no reference run executes one
 // Its traces (Z-bus transactions, -pfrom/-pto pins, -ffrom 6508 bus,

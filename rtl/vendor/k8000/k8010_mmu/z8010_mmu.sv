@@ -164,11 +164,10 @@ module z8010_mmu (
   logic        pa_drive_q;
 
   // DMA: DMASYNC rising after two or more Low samples presents a DMA address.
-  // The DMA cycle owns the bus until its /DS rise, or until DMASYNC has been
-  // High for two more samples.
+  // The DMA cycle holds off the /AS latch until its /DS rise, a DMASYNC-Low
+  // sample with /AS High, or the second DMASYNC-High sample.
   logic [1:0]  dma_low;
   logic        dma_active;
-  logic        dma_high;
   logic dma_go;
   logic dma_blk;
   assign dma_go  = clk_in & dmasync & dma_low[1];
@@ -286,13 +285,17 @@ module z8010_mmu (
   logic fatl;
   assign fatl = viol_captured & (viol | latched_ns);
   // SWW: a system stack push into the warning page while a flag is set.
+  logic sys_stack_warn;
   logic sww;
-  assign sww = ~viol & ~latched_ns & stack & (|viol_type[5:0]) & ~fatl;
-  // Once FATL or SWW is set no further trap requests are made.
+  assign sys_stack_warn = ~viol & ~latched_ns & stack;
+  assign sww = sys_stack_warn & (|viol_type[5:0]) & ~fatl;
+  // The access that sets FATL or SWW still requests a trap. Once FATL is set
+  // nothing does; once SWW is set, system stack warnings do not. An access
+  // that sets or meets FATL adds no flag beside it.
   logic       req;
   logic [7:0] vt_next;
-  assign req     = ~viol_type[7] & ~viol_type[6] & ~fatl;
-  assign vt_next = (viol_captured ? (viol_type | vbit) : vbit) | {fatl, sww, 6'b0};
+  assign req     = ~viol_type[7] & ~(viol_type[6] & sys_stack_warn);
+  assign vt_next = (viol_captured ? (viol_type | (fatl ? 8'h00 : vbit)) : vbit) | {fatl, sww, 6'b0};
 
   // ---- command port: opcode and /CS at the /AS rise, data while /DS is Low -----
   logic [7:0] cmd;
@@ -427,7 +430,6 @@ module z8010_mmu (
       data_drive_q  <= 8'h00;
       dma_low       <= 2'd0;
       dma_active    <= 1'b0;
-      dma_high      <= 1'b0;
     end else begin
       as_low_q <= ~as_n;
       ds_low_q <= ~ds_n;
@@ -450,13 +452,16 @@ module z8010_mmu (
 
       if (clk_in) begin
         dma_low  <= dmasync ? 2'd0 : (dma_low[1] ? 2'd2 : dma_low + 2'd1);
-        dma_high <= dmasync & dma_active & ~dma_go;
-        // The DMA cycle ends, and its suppress with it (p.565: "during
-        // that cycle only").
-        if (dmasync && dma_active && dma_high) begin
+        // A second DMASYNC-High sample hands the bus back to the CPU; its
+        // suppress ends with it (p.565: "asserted during that cycle only").
+        if (dmasync && dma_active) begin
           dma_active <= 1'b0;
           sup_held   <= 1'b0;
         end
+        // DMASYNC Low with /AS High: the next /AS is a new cycle. PA and
+        // /SUP hold to /DS.
+        if (!dmasync && as_n)
+          dma_active <= 1'b0;
       end
       if (dma_go) begin
         latched_ad   <= ad;
