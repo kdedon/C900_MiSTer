@@ -51,14 +51,10 @@ assign BUTTONS   = 0;
 //           (non-stock; Main reads it too)
 //   22:20   RAM card (non-stock): None, 2M, 4M, 8M, 15M
 //   23      serial mouse on U74 A (non-stock, hidden with HR)
-//   31:24   free
+//   25:24   scale
+//   31:26   free
 //   122:121 aspect ratio
 //////////////////////////////////////////////////////////////////
-
-wire [1:0] ar = status[122:121];
-
-assign VIDEO_ARX = (ar == 2'd0) ? 13'd4 : {11'd0, ar - 2'd1};
-assign VIDEO_ARY = (ar == 2'd0) ? 13'd3 : 13'd0;
 
 `include "build_id.v"
 localparam CONF_STR = {
@@ -85,9 +81,10 @@ localparam CONF_STR = {
 	"h0P1O[23],Serial mouse,Off,U74 A;",
 	"-;",
 	"O[122:121],Aspect ratio,Original,Full Screen,[ARC1],[ARC2];",
+	"O[25:24],Scale,Normal,V-Integer,Narrower HV-Integer,Wider HV-Integer;",
 	"-;",
 	"R[0],Reset;",
-	"v,12;",
+	"v,13;",
 	"V,v",`BUILD_DATE
 };
 
@@ -637,6 +634,8 @@ assign {lc_ce, lc_hs, lc_vs, lc_hb, lc_vb, lc_f1} = 6'b0;
 assign {lc_r, lc_g, lc_b} = 24'd0;
 `endif
 c900_sync2 u_lc_v (.clk(clk_vid), .d(cfg_lc), .q(lc_v));
+wire hr_col_v;
+c900_sync2 u_hr_col_v (.clk(clk_vid), .d(cfg_hr_mode[1]), .q(hr_col_v));
 
 // The scaler weaves the LC card's interlaced fields; scandoubled lines
 // would weave out of order, so they go as progressive frames.
@@ -669,6 +668,7 @@ wire       sl_hb = lc_v ? lc_hb : hblank;
 wire       sl_vb = lc_v ? lc_vb : vblank;
 
 wire [7:0] mix_r, mix_g, mix_b;
+wire       mix_de;
 `ifdef C900_DISK_DEBUG
 disk_dbg u_disk_dbg (
 	.clk(clk_sys), .rst_n(rst_n), .reset_in(reset_in), .pll_locked(pll_locked), .ioctl_download(ioctl_download),
@@ -700,7 +700,29 @@ video_mixer #(.LINE_LENGTH(800), .HALF_DEPTH(0), .GAMMA(0)) video_mixer
 	.HDMI_FREEZE(HDMI_FREEZE),
 	.freeze_sync(),
 	.VGA_R(mix_r), .VGA_G(mix_g), .VGA_B(mix_b),
-	.VGA_VS(VGA_VS), .VGA_HS(VGA_HS), .VGA_DE(VGA_DE)
+	.VGA_VS(VGA_VS), .VGA_HS(VGA_HS), .VGA_DE(mix_de)
+);
+
+// Original: the HR mono monitor face is 5:4, both mono modes fill it.
+wire [1:0] ar = status[122:121];
+wire       ar_54 = hr_v & ~hr_col_v;
+
+video_freak video_freak
+(
+	.CLK_VIDEO(CLK_VIDEO),
+	.CE_PIXEL(CE_PIXEL),
+	.VGA_VS(VGA_VS),
+	.HDMI_WIDTH(HDMI_WIDTH),
+	.HDMI_HEIGHT(HDMI_HEIGHT),
+	.VGA_DE(VGA_DE),
+	.VIDEO_ARX(VIDEO_ARX),
+	.VIDEO_ARY(VIDEO_ARY),
+	.VGA_DE_IN(mix_de),
+	.ARX((ar == 2'd0) ? (ar_54 ? 12'd5 : 12'd4) : {10'd0, ar - 2'd1}),
+	.ARY((ar == 2'd0) ? (ar_54 ? 12'd4 : 12'd3) : 12'd0),
+	.CROP_SIZE(12'd0),
+	.CROP_OFF(5'd0),
+	.SCALE({1'b0, status[25:24]})
 );
 
 ///////////////////////   LEDS   /////////////////////////////////

@@ -39,7 +39,7 @@ lint: $(T48_NET) $(T65_NET) $(RGBI_NET) $(SDRAM_SIM) $(VDC_SIM) $(VDC_SIM_VID)
 	@if grep -rnE "[0-9]'\([^;]*int'\(" rtl C900.sv; then echo "lint: size cast of an int' cast"; exit 1; fi
 	@echo "lint: clean"
 
-EMU_SYS := sys/hps_io.sv sys/video_mixer.sv sys/scandoubler.v sys/hq2x.sv sys/gamma_corr.sv sys/video_freezer.sv
+EMU_SYS := sys/hps_io.sv sys/video_mixer.sv sys/scandoubler.v sys/hq2x.sv sys/gamma_corr.sv sys/video_freezer.sv sys/video_freak.sv sys/math.sv
 
 $(OBJ)/lint/build_id.v:
 	@mkdir -p $(dir $@)
