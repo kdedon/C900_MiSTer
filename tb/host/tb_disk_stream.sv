@@ -50,6 +50,10 @@ module tb_disk_stream;
   logic                   busy, wb_busy, fmt_full;
   logic [NSLOT-1:0]       resident;
   logic [1:0][15:0]       ld_min, ld_max;
+  logic [17:0]            st_a_addr, st_b_addr;
+  logic                   st_a_req, st_a_we, st_b_req, st_b_we, h_buff_rdy, h_buff_dv;
+  logic [7:0]             st_a_d, st_b_d, st_a_q = 8'h00, st_b_q = 8'h00;
+  logic                   st_a_gnt = 1'b1, st_b_gnt = 1'b1;
 
   disk_stream #(.NFMT(4), .QUIET(QUIET)) dut (.*);
 

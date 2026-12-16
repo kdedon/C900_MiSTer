@@ -41,13 +41,20 @@
 //   -> 512 bytes, one per clock      the unit; zero-fill past the end
 //   write -> byte per 2 clocks,      idle flush after QUIET clocks
 //   marks the block dirty            probe: one block into its own block
+//
+// EXT_STORE moves the store out: each port presents an access (st_x_req,
+// held with its address, st_x_we and st_x_d) until st_x_gnt; read data
+// comes on st_x_q the clock after the grant.  The engines wait for the
+// grant; a host taking hps_io data at its own pace waits for h_buff_rdy
+// with each h_buff_wr and for h_buff_dv before taking h_buff_din.
 `default_nettype none
 module disk_stream
   import fd_pkg::lba_of;
 #(
   parameter int UMAX  = 136,                             // hard disk cylinder blocks (8 heads x 17)
   parameter int NFMT  = 8,                               // format entries per hard disk
-  parameter int QUIET = 4_800_000                        // clocks without a write before a flush
+  parameter int QUIET = 4_800_000,                       // clocks without a write before a flush
+  parameter int EXT_STORE = 0
 ) (
   input  logic              clk,
   input  logic              rst_n,
@@ -85,7 +92,15 @@ module disk_stream
   output logic              fmt_full,     // a recorded format found no free entry
   // unit load times (clk / 1024) for floppy and hard disk slots
   output logic [1:0][15:0]  ld_min,
-  output logic [1:0][15:0]  ld_max
+  output logic [1:0][15:0]  ld_max,
+  // store ports a (drive engine) and b (HPS engine), EXT_STORE only
+  output logic [$clog2(2*32+109+2*UMAX+2+2*NFMT)+8:0] st_a_addr, st_b_addr,
+  output logic              st_a_req, st_a_we, st_b_req, st_b_we,
+  output logic [7:0]        st_a_d, st_b_d,
+  input  logic              st_a_gnt, st_b_gnt,
+  input  logic [7:0]        st_a_q, st_b_q,
+  output logic              h_buff_rdy,   // h_buff_wr is taken this clock
+  output logic              h_buff_dv     // h_buff_din is the byte at h_buff_addr
 );
   localparam int NSLOT = 4;
   localparam int FD_U  = 32;       // floppy cylinder: at most 2 x 16 blocks
@@ -118,16 +133,37 @@ module disk_stream
 
   logic [AW-1:0] a_addr, b_addr;
   logic [7:0]    a_d, b_d, a_q, b_q;
-  logic          a_we, b_we;
-  (* ramstyle = "M10K, no_rw_check" *) logic [7:0] mem [0:TOT*512-1];
-  always_ff @(posedge clk) begin
-    if (a_we) mem[a_addr] <= a_d;
-    a_q <= mem[a_addr];
+  logic          a_we, b_we, a_rd, b_rd, a_gnt, b_gnt;
+  generate
+  if (EXT_STORE != 0) begin : g_ext
+    assign a_gnt = st_a_gnt;
+    assign b_gnt = st_b_gnt;
+    assign a_q   = st_a_q;
+    assign b_q   = st_b_q;
+  end else begin : g_bram
+    (* ramstyle = "M10K, no_rw_check" *) logic [7:0] mem [0:TOT*512-1];
+    always_ff @(posedge clk) begin
+      if (a_we) mem[a_addr] <= a_d;
+      a_q <= mem[a_addr];
+    end
+    always_ff @(posedge clk) begin
+      if (b_we) mem[b_addr] <= b_d;
+      b_q <= mem[b_addr];
+    end
+    assign a_gnt = 1'b1;
+    assign b_gnt = 1'b1;
+    logic unused_st;
+    assign unused_st = &{1'b0, st_a_gnt, st_b_gnt, st_a_q, st_b_q, a_rd, b_rd};
   end
-  always_ff @(posedge clk) begin
-    if (b_we) mem[b_addr] <= b_d;
-    b_q <= mem[b_addr];
-  end
+  endgenerate
+  assign st_a_addr = a_addr;
+  assign st_a_req  = a_rd || a_we;
+  assign st_a_we   = a_we;
+  assign st_a_d    = a_d;
+  assign st_b_addr = b_addr;
+  assign st_b_req  = b_rd || b_we;
+  assign st_b_we   = b_we;
+  assign st_b_d    = b_d;
 
   function automatic logic [BW-1:0] ublk(input logic [1:0] s, input logic [7:0] i);
     return (s[1] ? (s[0] ? B_HD1 : B_HD) : s[0] ? B_FD1 : {BW{1'b0}}) + {{(BW-8){1'b0}}, i};
@@ -290,8 +326,9 @@ module disk_stream
   logic [FW:0]   d_old;          // format job: the track's index before
   logic [FW-1:0] d_stg, d_kc;    // format job: entry written, entry compared
   logic [10:0]   d_bc;
-  logic          d_s1v, d_ph;
+  logic          d_s1v, d_ph, d_c1v;
   logic [8:0]    d_s1b;
+  logic [9:0]    d_c1i;          // compare: the byte read last clock
   logic [7:0]    d_sb;           // compare: the written entry's byte
 
   logic       dreq_any;
@@ -346,6 +383,7 @@ module disk_stream
     if (d_st == D_WRITE) a_addr = {d_blk, d_buff_addr};
     if (d_st == D_CMP)   a_addr = {d_bc[0] ? fblk(d_slot[0], d_kc) : d_blk, d_bc[9:1]};
     a_we = d_st == D_WRITE && d_ph && !d_drop;
+    a_rd = (d_issue && !d_zero) || (d_st == D_CMP && !d_bc[10]);
     a_d  = d_fmt ? fnorm(d_buff_din[d_slot], d_buff_addr[8], d_buff_addr[1:0], d_fl, d_tag) : d_buff_din[d_slot];
   end
 
@@ -372,12 +410,14 @@ module disk_stream
       d_st <= D_IDLE; d_slot <= '0; d_rr <= '0; d_wrq <= 1'b0; d_zero <= 1'b0; d_img <= 1'b0;
       d_drop <= 1'b0; d_fmt <= 1'b0; d_fl <= 1'b0; d_blk <= '0; d_ib <= 8'd0; d_tag <= 14'd0;
       d_old <= '0; d_stg <= '0; d_kc <= '0; d_bc <= 11'd0; d_sb <= 8'h00;
-      d_s1v <= 1'b0; d_s1b <= 9'd0; d_ph <= 1'b0;
+      d_s1v <= 1'b0; d_s1b <= 9'd0; d_ph <= 1'b0; d_c1v <= 1'b0; d_c1i <= 10'd0;
       d_ack <= '0; d_buff_addr <= 9'd0; d_buff_dout <= 8'h00; d_buff_wr <= 1'b0;
       dw_mark <= '0; dw_blk <= 8'd0;
     end else begin
       d_buff_wr <= 1'b0;
       d_s1v     <= 1'b0;
+      d_c1v     <= d_st == D_CMP && !d_bc[10] && a_gnt;
+      d_c1i     <= d_bc[9:0];
       dw_mark   <= '0;
       unique case (d_st)
         D_IDLE: if (dreq_any) begin
@@ -451,7 +491,7 @@ module disk_stream
 
         // ---- read: one byte per clock ----------------------------------------------
         D_READ: begin
-          if (d_issue) begin
+          if (d_issue && (a_gnt || d_zero)) begin
             d_s1v <= 1'b1;
             d_s1b <= d_bc[8:0];
             d_bc  <= d_bc + 11'd1;
@@ -466,7 +506,7 @@ module disk_stream
         end
 
         // ---- write: a byte every two clocks ----------------------------------------
-        D_WRITE: begin
+        D_WRITE: if (!d_ph || a_gnt || d_drop) begin
           d_ph <= !d_ph;
           if (d_ph) begin
             if (d_buff_addr[1:0] == 2'd1) d_fl <= d_buff_din[d_slot][7:6] != 2'b00;
@@ -489,17 +529,19 @@ module disk_stream
         end
 
         // ---- format: an entry holding the same block (bytes alternate) ------------
-        // a_q is the byte addressed one clock before: odd d_bc, the written
-        // entry's; even, the compared entry's
+        // even reads are the written entry's bytes, odd the compared entry's
         D_CMP: begin
-          d_bc <= d_bc + 11'd1;
-          if (d_bc[0]) d_sb <= a_q;
-          if (!d_bc[0] && d_bc != 11'd0 && a_q != d_sb) begin
-            d_bc <= 11'd0;                                  // differs: the next entry, or none
-            if (kc_ok) d_kc <= kc_nx;
-            else begin d_kc <= d_stg; d_st <= D_UPD; end
-          end else if (d_bc == 11'd1024) begin
-            d_st <= D_UPD;                                  // d_kc holds the same block
+          if (!d_bc[10] && a_gnt) d_bc <= d_bc + 11'd1;
+          if (d_c1v) begin
+            if (!d_c1i[0]) d_sb <= a_q;
+            else if (a_q != d_sb) begin
+              d_bc  <= 11'd0;                               // differs: the next entry, or none
+              d_c1v <= 1'b0;
+              if (kc_ok) d_kc <= kc_nx;
+              else begin d_kc <= d_stg; d_st <= D_UPD; end
+            end else if (d_c1i == 10'd1023) begin
+              d_st <= D_UPD;                                // d_kc holds the same block
+            end
           end
         end
 
@@ -634,8 +676,19 @@ module disk_stream
       b_we   = !h_ab;
       b_d    = 8'h00;
     end
+    b_rd = h_st == H_WXFER;
   end
   assign h_buff_din = b_q;
+  assign h_buff_rdy = b_gnt || !b_we;
+
+  // Justification: (reg-a) the address of the read granted last clock.
+  logic          b_rv;
+  logic [AW-1:0] b_ra;
+  always_ff @(posedge clk) begin
+    b_rv <= b_rd && b_gnt;
+    b_ra <= b_addr;
+  end
+  assign h_buff_dv = b_rv && b_ra == b_addr;
 
   always_ff @(posedge clk) begin
     if (!rst_n) begin
@@ -743,7 +796,7 @@ module disk_stream
           h_done <= h_done + 8'd1 + {2'd0, h_cnt_r};
           h_st   <= H_LREQ;
         end
-        H_ZERO: begin   // blocks past the file's end
+        H_ZERO: if (b_gnt || h_ab) begin   // blocks past the file's end
           h_z <= h_z + 17'd1;
           if (h_z == {h_len, 9'd0} - 17'd1) h_st <= H_DONE;
         end
