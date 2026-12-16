@@ -1,10 +1,10 @@
 # Vendored RTL. Written by scripts/sync_vendor.sh; do not edit by hand.
-synced 2026-12-02T17:18:49Z
+synced 2026-12-06T15:33:50Z
 T48 837bd24f8a93275e0233c679b4f00e344bb4e912 rtl/vhdl (github.com/devsaurus/t48) -> t48/
   patched: vendor_patches/t48/t48_pins.patch md5 7235ba336df8e59dbe525ae8d874a9f4 (local)
 T65 2f30f68e61a232dafe70ce09c0adb7f10b059d12 rtl/t65 (github.com/MiSTer-devel/C64_MiSTer) -> t65/
 SDRAM 227d4f418fd908a66712329400a6f619ca4fee77 rtl/mem/sdram.sv (github.com/MiSTer-devel/NeoGeo_MiSTer) -> sdram/
-k8000 2728abae2a497bd0d95de84238d8d3b0e1bff1c3
+k8000 43b1f43fa3438721e735f93cffd227a4139c6d83
 Template_MiSTer 76dd8f5c509a2237b8e707773032a31df5905048 sys/
 VDC856X f31162f99cea2dbbd9fdb2f4db2a91ffa6e9f9f3 rtl/vdc856x + rtl/rgbicolor.vhd (github.com/MiSTer-devel/C128_MiSTer, Erik Scheffers) -> vdc856x/
   patched: vendor_patches/vdc856x/vsync_f1_modulo.patch md5 13626d54e3bce2d6732aa961c54d65ae (local: field-1 vsync modulo in 9 bits, no function change; tb/lc_display make eq)

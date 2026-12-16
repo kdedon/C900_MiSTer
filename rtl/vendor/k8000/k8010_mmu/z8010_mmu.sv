@@ -23,11 +23,18 @@
 //                      keep them valid through the next CLK rise to the /DS
 //                      rise, so the /AS-rise value is the one the chip uses).
 //   /CS                the same latch (#34 TsCS(AS) / #35 ThAS(CSn)).
-//   SN6-SN0            taken at every CLK rise (#18 TsSN(C) setup to the CLK
-//                      rise of T1, #19 ThC(SNn) held past the CLK rise of
-//                      T2); a cycle uses the value from the last CLK rise
-//                      before its /AS rise is seen.
-//   DMASYNC            at the CLK rise (#20 TdDMAS(C), #22 TdC(DMA)).
+//   SN6-SN0            taken at every CLK rise with DMASYNC High (#18
+//                      TsSN(C) setup to the CLK rise of T1, #19 ThC(SNn)
+//                      held past the CLK rise of T2; p.566: a Low DMASYNC
+//                      keeps the MMU off an indeterminate SN); a cycle uses
+//                      the value from the last such rise before its /AS rise
+//                      is seen.
+//   DMASYNC            at the CLK rise (#20 TdDMAS(C), #22 TdC(DMA)). It
+//                      classes the /AS cycle: High after two or more Low
+//                      samples starts a DMA cycle (p.566; Z8016 Fig 14 drives
+//                      the offset, status and /AS after that rise), High
+//                      after High is the CPU, Low is a master that does not
+//                      use the MMU (p.571), so its cycle is not translated.
 //   /RESET             asynchronous on the chip (p.570); here a synchronous
 //                      reset, sampled every master clock, that also floats
 //                      the pins combinationally. The board synchronises it
@@ -63,8 +70,8 @@
 // command table (0x0D = Limit+incSAR, 0x0E = Attr+incSAR, UM010401 Table
 // 3-6); violation capture (first wins, later ones OR into VTR); suppress
 // until the end of the instruction; trap acknowledge: every enabled MMU
-// drives AD line 8+ID; DMA: DMASYNC High after >= 2 Low samples presents a
-// DMA address, suppress only, no SEGT / capture. Reset with /CS Low powers
+// drives AD line 8+ID; DMA cycle: DMA Inhibit for CPU Inhibit, suppress for
+// that cycle only, no SEGT, no warning, no capture. Reset with /CS Low powers
 // the mode register up with MSEN set. /SEGT and /SUP are open drain,
 // presented as the resolved level (0 = this chip drives Low).
 //
@@ -72,8 +79,7 @@
 // RAMs with an asynchronous read (MLAB on Cyclone V), so the lookup stays
 // combinational in the master clock that sees the /AS rise, exactly as with
 // registers. A synchronous (M10K) read would need its address one master
-// clock earlier, and a DMA address (DMASYNC at a CLK rise) is translated
-// from the pins in the master clock that samples them. The CPU-Inhibit and
+// clock earlier, which /AS does not give. The CPU-Inhibit and
 // DMA-Inhibit bits stay in flops: commands 15 and 16 set them in all 64
 // descriptors at once. /RESET leaves descriptors as they are (p.570: only
 // Mode, Violation Type and DSC are cleared; the rest is undefined), zero
@@ -160,38 +166,47 @@ module z8010_mmu (
   logic        latched_rw;
   logic        latched_ns;
   logic        latched_cs_n;
-  // Justification: (reg-a) SN as of the last CLK rise.
+  // Justification: (reg-a) SN as of the last CLK rise with DMASYNC High.
   logic [6:0]  sn_clk;
   logic [15:0] pa_q;
   logic        pa_drive_q;
 
-  // DMA: DMASYNC rising after two or more Low samples presents a DMA address.
-  // The DMA cycle holds off the /AS latch until its /DS rise, a DMASYNC-Low
-  // sample with /AS High, or the second DMASYNC-High sample.
-  logic [1:0]  dma_low;
-  logic        dma_active;
-  logic dma_go;
-  logic dma_blk;
-  assign dma_go  = clk_in & dmasync & dma_low[1];
-  assign dma_blk = (dma_active & ~ds_rise) | dma_go;
-
-  // A DMA address is translated in the sample it arrives, straight off the
-  // pins; while /AS is Low the pins flow through the open latch, and SN
-  // through its CLK-rise register.
+  // While /AS is Low the pins flow through the open latch, and SN and
+  // DMASYNC through their CLK-rise registers.
   logic       as_open;
-  logic       x_pins;
+  logic       rise_now;
   logic [6:0] x_sn;
   logic [7:0] x_ad;
   logic [3:0] x_st;
-  logic       x_rw;
   logic       x_ns;
-  assign as_open = ~as_n & ~dma_blk;
-  assign x_pins  = dma_go | as_open;
-  assign x_sn    = (dma_go | (as_open & clk_in)) ? sn : sn_clk;
-  assign x_ad    = x_pins ? ad   : latched_ad;
-  assign x_st    = x_pins ? st   : latched_st;
-  assign x_rw    = x_pins ? r_w  : latched_rw;
-  assign x_ns    = x_pins ? n_s  : latched_ns;
+  assign as_open  = ~as_n;
+  assign rise_now = as_open & clk_in;
+  assign x_sn     = (rise_now & dmasync) ? sn : sn_clk;
+  assign x_ad     = as_open ? ad   : latched_ad;
+  assign x_st     = as_open ? st   : latched_st;
+  assign x_ns     = as_open ? n_s  : latched_ns;
+
+  // DMASYNC classes the cycle. dma_q: the last CLK rise saw High after two
+  // or more Low (p.566), the T1 rise of a DMA cycle (Z8016 Fig 14). A cycle
+  // whose /AS falls before the next rise stays DMA (cyc_dma), so its /AS
+  // rise may come after T2's even at one master clock per CLK. Otherwise a
+  // Low sample is a master that does not use the MMU (p.571): no response.
+  logic [1:0] dma_low;
+  // Justification: (reg-a) DMASYNC Low and the DMA start at the last CLK
+  // rise; (reg-a) the open cycle is DMA. All power up to the CPU's case.
+  logic       dlow_q;
+  logic       dma_q;
+  logic       cyc_dma;
+  logic       c_hi;
+  logic       c_dma;
+  logic       is_dma;
+  logic       is_off;
+  logic       is_cpu;
+  assign c_hi   = rise_now ? dmasync : ~dlow_q;
+  assign c_dma  = rise_now ? (dmasync & dma_low[1]) : dma_q;
+  assign is_dma = (as_fall ? dma_q : cyc_dma) | c_dma;
+  assign is_off = ~is_dma & ~c_hi;
+  assign is_cpu = ~is_dma & ~is_off;
 
   // ---- translate: one lookup, one adder, one comparator tree ------------------
   // Translation and command access never overlap, so they share one lookup.
@@ -245,9 +260,9 @@ module z8010_mmu (
   logic drive_pa;
   logic drive_low;
   logic ack_start;
-  assign as_cyc    = as_rise & addr_latched & ~dma_blk;
-  assign drive_pa  = as_cyc & responds;
-  assign drive_low = as_open & responds;
+  assign as_cyc    = as_rise & addr_latched;
+  assign drive_pa  = as_cyc & responds & ~is_off;
+  assign drive_low = as_open & responds & ~is_off;
   assign ack_start = as_cyc & (latched_st == 4'h4) & mode_reg[7];
   // Trap acknowledge identifier phase: every enabled MMU drives its own line.
   logic       id_now;
@@ -256,17 +271,20 @@ module z8010_mmu (
   assign id_line = 8'h01 << mode_reg[2:0];
   // A memory cycle after a violation, before the next first-word fetch.
   logic sup_rep;
-  assign sup_rep = as_cyc & sup_instr_hold & ~if1
+  assign sup_rep = as_cyc & is_cpu & sup_instr_hold & ~if1
                  & (latched_st >= 4'h8) & (latched_st <= 4'hD);
   localparam logic [1:0] ACK_RELEASE_RISE = 2'd3;
   logic [1:0] ack_cnt;
   assign ack_cnt = ack_start ? ACK_RELEASE_RISE : ack_wait;
 
   // DMA checks: DMA Inhibit in place of CPU Inhibit, and DMA never fetches.
-  logic dma_drive;
+  // A violation suppresses that cycle only (p.565, Fawcett p.173).
+  logic dma_acc;
   logic dma_viol;
-  assign dma_drive = dma_go & responds;
-  assign dma_viol  = t_attr[4] | slv | (t_attr[0] & ~x_rw) | (t_attr[1] & x_ns) | t_attr[3];
+  logic dma_sup;
+  assign dma_acc  = drive_pa & is_dma & translating;
+  assign dma_viol = t_attr[4] | slv | (t_attr[0] & ~latched_rw) | (t_attr[1] & latched_ns) | t_attr[3];
+  assign dma_sup  = dma_acc & dma_viol;
 
   // ---- violation: first one wins the capture, later ones OR into VTR -----------
   logic       wr;
@@ -276,7 +294,7 @@ module z8010_mmu (
   logic       stack;
   assign wr    = ~latched_rw;
   assign pww   = ~viol & t_attr[5] & wr & (page == t_lim);
-  assign trap  = drive_pa & translating & checked & (viol | pww);
+  assign trap  = drive_pa & is_cpu & translating & checked & (viol | pww);
   assign vbit  = t_attr[2]               ? 8'h08 :
                  slv                     ? 8'h04 :
                  (t_attr[0] & wr)        ? 8'h01 :
@@ -287,21 +305,26 @@ module z8010_mmu (
   // a first-word fetch starts a later instruction.
   logic same_instr;
   assign same_instr = viol_this_instr & ~if1;
-  // FATL: a violation (or a normal-mode warning) with VTR already holding one.
-  logic fatl;
-  assign fatl = viol_captured & ~same_instr & (viol | latched_ns);
-  // SWW: a system stack push into the warning page while a flag is set.
+  // With a flag from an earlier instruction, a system stack push warning sets
+  // SWW; any other violation or warning sets FATL.
+  logic earlier;
   logic sys_stack_warn;
+  logic fatl;
   logic sww;
+  assign earlier        = viol_captured & ~same_instr;
   assign sys_stack_warn = ~viol & ~latched_ns & stack;
-  assign sww = sys_stack_warn & (|viol_type[5:0]) & ~fatl & ~same_instr;
+  assign fatl = earlier & ~sys_stack_warn;
+  assign sww  = earlier & sys_stack_warn & (|viol_type[5:0]);
   // The access that sets FATL or SWW still requests a trap. Once FATL is set
-  // nothing does; once SWW is set, system stack warnings do not. An access
-  // that sets or meets FATL adds no flag beside it.
+  // nothing does; once SWW is set, system stack warnings do not. A warning
+  // sets one of PWW, SWW, FATL; once FATL is set no access adds a flag.
   logic       req;
   logic [7:0] vt_next;
   assign req     = ~viol_type[7] & ~(viol_type[6] & sys_stack_warn);
-  assign vt_next = (viol_captured ? (viol_type | (fatl ? 8'h00 : vbit)) : vbit) | {fatl, sww, 6'b0};
+  assign vt_next = viol_type[7] ? viol_type :
+                   fatl         ? viol_type | 8'h80 :
+                   sww          ? viol_type | 8'h40 :
+                   (viol_captured ? viol_type : 8'h00) | vbit;
 
   // ---- command port: opcode and /CS at the /AS rise, data while /DS is Low -----
   logic [7:0] cmd;
@@ -365,7 +388,7 @@ module z8010_mmu (
   // A command write puts one byte in its field at SAR. A clean access sets
   // REF (and CHG on a write) in the looked-up descriptor (p.566), here a
   // read-modify-write of desc_at through the asynchronous read; d_idx is
-  // that descriptor (seg, the DMA pins' SN in a DMA sample).
+  // that descriptor.
   logic       cmd_wr;
   logic       ref_cpu;
   logic       ref_dma;
@@ -373,10 +396,10 @@ module z8010_mmu (
   logic       ref_chg;
   logic [5:0] d_wa;
   assign cmd_wr  = reset_n & cmd_exec & ~latched_rw & is_desc;
-  assign ref_cpu = drive_pa & translating & checked & ~viol;
-  assign ref_dma = dma_drive & translating & ~dma_viol;
+  assign ref_cpu = drive_pa & is_cpu & translating & checked & ~viol;
+  assign ref_dma = dma_acc & ~dma_viol;
   assign ref_wr  = reset_n & ~cmd_wr & (ref_cpu | ref_dma);
-  assign ref_chg = ref_dma ? ~r_w : ~latched_rw;
+  assign ref_chg = ~latched_rw;
   assign d_wa    = cmd_wr ? sar : d_idx;
   logic [3:0] f_we;       // base high, base low, limit, attribute
   logic [7:0] w_byte;
@@ -436,12 +459,21 @@ module z8010_mmu (
       data_q          <= 8'h00;
       data_drive_q    <= 8'h00;
       dma_low         <= 2'd0;
-      dma_active      <= 1'b0;
+      dlow_q          <= 1'b0;
+      dma_q           <= 1'b0;
+      cyc_dma         <= 1'b0;
     end else begin
       as_low_q <= ~as_n;
       ds_low_q <= ~ds_n;
-      if (clk_in)
+      if (clk_in && dmasync)
         sn_clk <= sn;
+      if (clk_in) begin
+        dma_low <= dmasync ? 2'd0 : (dma_low[1] ? 2'd2 : dma_low + 2'd1);
+        dlow_q  <= ~dmasync;
+        dma_q   <= dmasync & dma_low[1];
+      end
+      if (as_fall)
+        cyc_dma <= is_dma;
 
       // End of cycle first: a new cycle may start in the same sample.
       // A command that never saw its data phase is dropped.
@@ -454,39 +486,6 @@ module z8010_mmu (
         if (ack_wait != 2'd0)
           trap_pending <= 1'b0;
         sup_held     <= 1'b0;
-        dma_active   <= 1'b0;
-      end
-
-      if (clk_in) begin
-        dma_low  <= dmasync ? 2'd0 : (dma_low[1] ? 2'd2 : dma_low + 2'd1);
-        // A second DMASYNC-High sample hands the bus back to the CPU; its
-        // suppress ends with it (p.565: "asserted during that cycle only").
-        if (dmasync && dma_active) begin
-          dma_active <= 1'b0;
-          sup_held   <= 1'b0;
-        end
-        // DMASYNC Low with /AS High: the next /AS is a new cycle. PA and
-        // /SUP hold to /DS.
-        if (!dmasync && as_n)
-          dma_active <= 1'b0;
-      end
-      if (dma_go) begin
-        latched_ad   <= ad;
-        latched_st   <= st;
-        latched_rw   <= r_w;
-        latched_ns   <= n_s;
-        addr_latched <= 1'b1;
-        dma_active   <= 1'b1;
-        pa_drive_q   <= 1'b0;
-        data_drive_q <= 8'h00;
-        // Violations only suppress this access: no trap, no capture.
-        // TRNS governs DMA as it does the CPU.
-        if (dma_drive) begin
-          pa_q       <= x_pa;
-          pa_drive_q <= 1'b1;
-          if (translating && dma_viol)
-            sup_held <= 1'b1;
-        end
       end
 
       // Trap acknowledge identifier: every enabled MMU drives its own line.
@@ -542,20 +541,20 @@ module z8010_mmu (
       end
 
       // The /AS latch is open while /AS is Low.
-      if (!as_n && !dma_blk) begin
+      if (!as_n) begin
         latched_ad   <= ad;
         latched_st   <= st;
         latched_rw   <= r_w;
         latched_ns   <= n_s;
         latched_cs_n <= cs_n;
       end
-      if (as_fall && !dma_blk)
+      if (as_fall)
         addr_latched <= 1'b1;
       else if (ds_rise)
         addr_latched <= 1'b0;
 
       // A first-word fetch starts the next instruction and ends the hold.
-      if (as_cyc && if1) begin
+      if (as_cyc && is_cpu && if1) begin
         sup_instr_hold  <= 1'b0;
         viol_this_instr <= 1'b0;
         if (!viol_captured) begin
@@ -563,7 +562,7 @@ module z8010_mmu (
           ioffset <= latched_ad;
         end
       end
-      if (sup_rep)
+      if (sup_rep || dma_sup)
         sup_held <= 1'b1;
 
       if (drive_pa) begin
@@ -609,7 +608,7 @@ module z8010_mmu (
   logic sup_now;
   logic segt_now;
   logic rd_now;
-  assign sup_now  = (trap & viol) | sup_rep;
+  assign sup_now  = (trap & viol) | sup_rep | dma_sup;
   assign segt_now = trap & req;
   assign rd_now   = cmd_exec & latched_rw & rd_ok;
   always_comb begin
