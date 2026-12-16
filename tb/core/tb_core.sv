@@ -585,7 +585,7 @@ module tb_core (
   logic [28:0] ddr_addr;
   logic [63:0] ddr_din, ddr_dout;
   lance_link u_lance_link (
-    .clk(clk), .rst_n(rst_n), .card_on(lan_on),
+    .clk(clk), .rst_n(rst_n), .card_on(lan_on), .iface(cfg_lance ? 3'd1 : 3'd0),
     .tclk_rise(lan_tclk_rise), .tclk_fall(lan_tclk_fall), .tx(lan_tx), .tena(lan_tena),
     .rclk_rise(lan_rclk_rise), .rx(lan_rx), .rena(lan_rena), .clsn(lan_clsn),
     .mac_ok(lan_mac_ok), .mac(lan_mac),

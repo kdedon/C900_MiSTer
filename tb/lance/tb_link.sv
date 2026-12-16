@@ -11,17 +11,24 @@
 // survives a restart.  The IP configuration (words 8-15, word 8 bit 63
 // valid) reaches the cfg port whole, and again after a restart.  A
 // frame from Main that ends while a TX copy is still running goes out
-// once.
+// once.  Words 6 and 7 (the generic bridge): written after the header,
+// 6 then 7, word 7 'MSTRNET1' at most CLK_HZ/4 clocks (250 ms) apart and
+// back after Main clears it; a new word 6 when the interface changes; word
+// 7 cleared and the heartbeat stopped with the interface none or the card
+// off.  CLK_HZ is scaled down so the heartbeat fits the run.
 //   +seed=<n>
 `timescale 1ns/1ps
 `default_nettype none
 module tb_link;
   localparam logic [31:0] POLY = 32'hEDB8_8320, RESIDUE = 32'hDEBB_20E3;
   localparam int TXS = 'h200, RXS = 'hA00;
+  localparam int CLK_HZ = 96_000;
+  localparam logic [63:0] GMAGIC = 64'h3154_454E_5254_534D;
 
   logic clk = 1'b0;
   always #10.417 clk = ~clk;
   logic rst_n = 1'b0, card_on = 1'b0;
+  logic [2:0] iface = 3'd1, iface_p = 3'd1;
 
   // TCLK: 5 edges per 12 clocks, as the card makes it
   logic [3:0] acc = 4'd0;
@@ -50,8 +57,8 @@ module tb_link;
   logic        dready = 1'b0, rd, we;
   logic [7:0]  be;
 
-  lance_link dut (
-    .clk(clk), .rst_n(rst_n), .card_on(card_on),
+  lance_link #(.CLK_HZ(CLK_HZ)) dut (
+    .clk(clk), .rst_n(rst_n), .card_on(card_on), .iface(iface),
     .tclk_rise(tclk_rise), .tclk_fall(tclk_fall), .tx(tx), .tena(tena),
     .rclk_rise(rclk_rise), .rx(rx), .rena(rena), .clsn(clsn), .mac_ok(mac_ok), .mac(mac),
     .cfg_ok(cfg_ok), .cfg_wr(cfg_wr), .cfg_addr(cfg_addr), .cfg_data(cfg_data),
@@ -74,6 +81,12 @@ module tb_link;
   rdreq_t      r;
   longint      now = 0;
   bit          slow = 1'b0;   // BUSY most clocks: long copies
+  // words 6 and 7: the last write beat's word, header seen since the card
+  // came on, the heartbeat expected, last magic write, counts
+  int          prev_w = -1, nmagic = 0, nclear = 0;
+  bit          hdr_ok = 1'b0, hb_on = 1'b0;
+  longint      t_magic = 0;
+  int          wi;
 
   function automatic int widx(logic [28:0] a);
     if (a < 29'h0608_0000 || a >= 29'h0608_2000) $fatal(1, "DDR access outside the window: %h", a);
@@ -92,7 +105,25 @@ module tb_link;
         wa = addr;
         wbeats = int'(bc);
       end
-      for (int i = 0; i < 8; i++) if (be[i]) ram[widx(wa)][8*i +: 8] = din[8*i +: 8];
+      wi = widx(wa);
+      for (int i = 0; i < 8; i++) if (be[i]) ram[wi][8*i +: 8] = din[8*i +: 8];
+      if (wi == 0) hdr_ok = 1'b1;
+      if (wi == 6) begin
+        if (!hdr_ok) $fatal(1, "word 6 before the header");
+        if ((din & ~64'h7000) != 64'h0B01 || (din[14:12] != iface && din[14:12] != iface_p))
+          $fatal(1, "word 6 = %h, interface %0d", din, iface);
+      end
+      if (wi == 7) begin
+        if (be != 8'hFF) $fatal(1, "word 7 written in part");
+        if (din == GMAGIC) begin
+          if (prev_w != 6) $fatal(1, "word 7 not right after word 6");
+          if (hb_on && now - t_magic > CLK_HZ / 4) $fatal(1, "heartbeat gap of %0d clocks", now - t_magic);
+          t_magic = now;
+          nmagic++;
+        end else if (din == 64'd0) nclear++;
+        else $fatal(1, "word 7 = %h", din);
+      end
+      prev_w = wi;
       wa = wa + 29'd1;
       wbeats--;
       nwr++;
@@ -104,6 +135,7 @@ module tb_link;
       r.at   = int'(now) + 4 + int'($urandom_range(0, 40));
       rq.push_back(r);
     end
+    if (hb_on && now - t_magic > CLK_HZ / 4) $fatal(1, "no heartbeat for %0d clocks", now - t_magic);
     busy   <= slow ? $urandom_range(0, 15) != 0 : $urandom_range(0, 3) == 0;
     busy_q <= busy;
     dready <= 1'b0;
@@ -207,6 +239,14 @@ module tb_link;
     repeat (n) @(posedge clk);
   endtask
 
+  // words 6 and 7 written after the header: the heartbeat runs from here
+  task automatic declared(string when);
+    int t = 0;
+    while (w(7) != GMAGIC) begin waitc(1); if (++t > 20000) $fatal(1, "no word 7%s", when); end
+    if (w(6) != {49'd0, iface, 12'hB01}) $fatal(1, "word 6 = %h%s", w(6), when);
+    hb_on = 1'b1;
+  endtask
+
   // Main's IP configuration, word 8 (valid) written last
   logic [63:0] ipcfg [0:7];
   task automatic check_cfg(string when);
@@ -269,6 +309,31 @@ module tb_link;
     t = 0;
     while (w(0) != {32'h4339_454E, 32'd1}) begin waitc(1); if (++t > 20000) $fatal(1, "no header"); end
     for (int i = 1; i < 5; i++) if (w(i) != 64'd0) $fatal(1, "header word %0d = %h", i, w(i));
+    declared("");
+
+    // Main's first pass clears word 7: the heartbeat brings it back
+    ram[7] = 64'd0;
+    t = 0;
+    while (w(7) != GMAGIC) begin waitc(1); if (++t > CLK_HZ / 4) $fatal(1, "word 7 not restored"); end
+
+    // the interface changes: a new word 6 at once
+    iface = 3'd2;
+    t = 0;
+    while (w(6) != 64'h2B01) begin waitc(1); if (++t > 5000) $fatal(1, "word 6 not rewritten"); end
+    iface_p = 3'd2;
+
+    // the interface goes to none: word 7 cleared, no heartbeat
+    hb_on = 1'b0;
+    iface = 3'd0;
+    t = 0;
+    while (w(7) != 64'd0) begin waitc(1); if (++t > 5000) $fatal(1, "word 7 not cleared"); end
+    t = nmagic;
+    waitc(CLK_HZ);
+    if (nmagic != t || w(7) != 64'd0) $fatal(1, "heartbeat with the interface none");
+    if (w(0) != {32'h4339_454E, 32'd1}) $fatal(1, "word 0 = %h", w(0));
+    iface = 3'd1;
+    iface_p = 3'd1;
+    declared(" again");
     waitc(3000);
     if (mac_ok) $fatal(1, "MAC without word 5");
 
@@ -348,9 +413,14 @@ module tb_link;
     if (rxf.size() != 1) $fatal(1, "RX frame 3 sent %0d times", rxf.size());
     check_rx(rxf.pop_front(), d);
 
-    // card off and on (a machine reset): a new epoch, Main's MAC kept
+    // card off and on (a machine reset): word 7 cleared, a new epoch,
+    // Main's MAC kept
+    hb_on = 1'b0;
+    t = nclear;
     card_on = 1'b0;
+    hdr_ok = 1'b0;
     waitc(2000);
+    if (nclear != t + 1 || w(7) != 64'd0) $fatal(1, "word 7 not cleared with the card off");
     if (mac_ok) $fatal(1, "MAC held with the card off");
     if (cfg_ok) $fatal(1, "configuration held with the card off");
     card_on = 1'b1;
@@ -362,7 +432,10 @@ module tb_link;
     while (!mac_ok) begin waitc(1); if (++t > 5000) $fatal(1, "MAC not taken again"); end
     if (mac != HOSTMAC) $fatal(1, "MAC %h after the restart", mac);
     check_cfg("after the restart");
-    $display("PASS tb_link seed %0d (%0d DDR write beats)", seed, nwr);
+    declared(" after the restart");
+    waitc(CLK_HZ);
+    if (w(0) != {32'h4339_454E, 32'd2}) $fatal(1, "word 0 = %h at the end", w(0));
+    $display("PASS tb_link seed %0d (%0d DDR write beats, %0d heartbeats)", seed, nwr, nmagic);
     $finish;
   end
 

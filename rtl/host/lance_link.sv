@@ -14,10 +14,14 @@
 //   word 3       Main  rx_wr: frames put in the RX ring
 //   word 4       core  rx_rd: frames taken
 //   word 5       Main  MAC bytes 0-5 in 47:0, bit 63 valid
+//   word 6       core  version 1, 8 slots, IP configuration wanted, interface
+//   word 7       core  'MSTRNET1' while the interface is set, else 0
 //   words 8-15   Main  IP configuration, 64 bytes, word 8 bit 63 valid
 //   0x200+0x100n core  TX slot n (n = count mod 8): length, then bytes
 //   0xA00+0x100n Main  RX slot n, likewise
-// At a start words 1-4 are cleared, then word 0 is written.  Words 2-15
+// At a start words 1-4 are cleared, then word 0 is written, then words 6
+// and 7, again every 200 ms and when the interface changes.  Word 7 is
+// cleared when the card goes off or the interface goes to none.  Words 2-15
 // are read every 20 us: 2-7 in one burst, then 8-15 one at a time, each
 // passed to the cfg port as four 16-bit halves, low half first.
 //
@@ -34,11 +38,13 @@
 // DDR bursts are never cut: the DDR side resets only with the PLL.
 `default_nettype none
 module lance_link #(
-  parameter logic [28:0] BASE = 29'h0608_0000     // byte 0x30400000
+  parameter logic [28:0] BASE   = 29'h0608_0000,  // byte 0x30400000
+  parameter int          CLK_HZ = 48_000_000
 ) (
   input  logic        clk,
   input  logic        rst_n,       // PLL lock only
   input  logic        card_on,     // the card is fitted and out of reset
+  input  logic [2:0]  iface,       // OSD: none, eth0, eth1, wlan0, tap0
   // the Am7990 serial pins
   input  logic        tclk_rise,
   input  logic        tclk_fall,
@@ -73,6 +79,8 @@ module lance_link #(
   localparam logic [10:0] MAXLEN  = 11'd1536;
   localparam logic [9:0]  POLL    = 10'd959;        // 20 us
   localparam logic [6:0]  QUIET   = 7'd100;
+  localparam logic [63:0] GMAGIC  = 64'h3154_454E_5254_534D;  // 'MSTRNET1'
+  localparam int          HB      = CLK_HZ / 5;     // 200 ms
 
   // ---- transceiver ----
   // Justification: (reg-a) echo of TENA and TX; bit times since TENA fell.
@@ -277,7 +285,8 @@ module lance_link #(
 
   // ---- DDR side ----
   typedef enum logic [3:0] {
-    D_IDLE, D_HDR, D_HDR0, D_POLL, D_CFG, D_CFGW, D_TRD, D_TWR, D_TLEN, D_TCNT, D_RLEN, D_RDAT, D_RCNT
+    D_IDLE, D_HDR, D_HDR0, D_POLL, D_CFG, D_CFGW, D_TRD, D_TWR, D_TLEN, D_TCNT, D_RLEN, D_RDAT, D_RCNT,
+    D_W6, D_W7
   } dst_e;
   // Justification: (reg-a) DDR state, counters shared with Main, epoch,
   // poll timer, beat counts, the command held until accepted.
@@ -293,6 +302,15 @@ module lance_link #(
   logic [28:0] a_q;
   logic [7:0]  bc_q;
   logic [63:0] dn_q;
+  // Justification: (reg-a) word 7 may hold the magic; the interface in
+  // word 6; heartbeat timer.
+  logic        decl_q;
+  logic [2:0]  if_q;
+  logic [$clog2(HB)-1:0] beat_q;
+
+  logic net_on, hb_due;
+  assign net_on = card_on && started && iface != 3'd0;
+  assign hb_due = !decl_q || beat_q == '0 || iface != if_q;
 
   logic [7:0] twords;           // TX words to copy
   assign twords = 8'((tlen + 11'd7) >> 3);
@@ -325,6 +343,8 @@ module lance_link #(
       cfg_ok   <= 1'b0;
       p_done_q <= 1'b0;
       poll_q   <= 10'd0;
+      decl_q   <= 1'b0;
+      beat_q   <= '0;
     end else begin
       if (!card_on) begin
         mac_ok <= 1'b0;
@@ -337,13 +357,21 @@ module lance_link #(
         end
       end
       if (poll_q != 10'd0) poll_q <= poll_q - 10'd1;
+      if (beat_q != '0) beat_q <= beat_q - 1'b1;
       if (accepted) begin
         rd_q <= 1'b0;
         we_q <= 1'b0;
       end
       unique case (d_q)
         D_IDLE: begin
-          if (card_on && !started) begin
+          if (decl_q && !net_on) begin
+            decl_q <= 1'b0;
+            d_q    <= D_W7;
+            we_q   <= 1'b1;
+            a_q    <= BASE + 29'd7;
+            bc_q   <= 8'd1;
+            dn_q   <= 64'd0;
+          end else if (card_on && !started) begin
             started <= 1'b1;
             epoch   <= epoch + 8'd1;
             {tx_wr, tx_rd, rx_wr, rx_rd} <= '0;
@@ -353,6 +381,14 @@ module lance_link #(
             bc_q  <= 8'd4;
             dn_q  <= 64'd0;
             beats <= 8'd4;
+          end else if (net_on && hb_due) begin
+            if_q   <= iface;
+            beat_q <= ($clog2(HB))'(HB - 1);
+            d_q    <= D_W6;
+            we_q   <= 1'b1;
+            a_q    <= BASE + 29'd6;
+            bc_q   <= 8'd1;
+            dn_q   <= {48'd0, 1'b0, iface, 1'b1, 3'd3, 8'd1};
           end else if (card_on && started && pend) begin
             if (tx_wr - tx_rd >= 32'd8) pend <= 1'b0;   // ring full: dropped
             else begin
@@ -498,6 +534,14 @@ module lance_link #(
           end
         end
         D_RCNT: if (accepted) d_q <= D_IDLE;
+        D_W6: if (accepted) begin
+          decl_q <= 1'b1;
+          d_q    <= D_W7;
+          we_q   <= 1'b1;
+          a_q    <= BASE + 29'd7;
+          dn_q   <= GMAGIC;
+        end
+        D_W7: if (accepted) d_q <= D_IDLE;
         default: d_q <= D_IDLE;
       endcase
     end

@@ -573,7 +573,7 @@ c900_core u_core (
 `ifndef C900_NO_LANCE
 assign DDRAM_CLK = clk_sys;
 lance_link u_lance_link (
-	.clk(clk_sys), .rst_n(sdram_rst_n), .card_on(lan_on),
+	.clk(clk_sys), .rst_n(sdram_rst_n), .card_on(lan_on), .iface(status[19:17]),
 	.tclk_rise(lan_tclk_rise), .tclk_fall(lan_tclk_fall), .tx(lan_tx), .tena(lan_tena),
 	.rclk_rise(lan_rclk_rise), .rx(lan_rx), .rena(lan_rena), .clsn(lan_clsn),
 	.mac_ok(lan_mac_ok), .mac(lan_mac),

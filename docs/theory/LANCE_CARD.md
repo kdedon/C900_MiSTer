@@ -165,7 +165,7 @@ and text pages [Makefile]. `boot2.rom` is loaded by stock Main at
 ioctl index 0x80 into the window, a byte at a time [C900.sv:353-357,
 419-422; DEC D-ROM-5]; the repository ships no ROM.
 
-## 5. Host link: the frame ring [lance_link.sv:1-34]
+## 5. Host link: the frame ring [lance_link.sv:1-38]
 
 `lance_link` is the cable: transceiver and network. It is the core's
 only DDRAM user (DDRAM_CLK = clk_sys), so no arbiter.
@@ -174,11 +174,11 @@ Transceiver, always while the card is on: RENA and RX echo TENA and TX
 half a bit later (external loopback works, LCAR stays clear); CLSN
 while TENA is High and a frame from Main is going out; heartbeat on
 CLSN 1.0-2.0 us after TENA falls [TM p.1-12, p.4-15]; RCLK = TCLK
-[lance_link.sv:77-93].
+[lance_link.sv:85-101].
 
 Ring: 64 KB at byte 0x30400000 (DDRAM word 0x06080000), 64-bit
 little-endian words, byte i of a word in bits 8i+7:8i [lance_link.sv:9,
-37]. Clear of the scaler frame buffers (0x20000000-0x217FFFFF) and
+41]. Clear of the scaler frame buffers (0x20000000-0x217FFFFF) and
 Main's save-state window (0x3E000000).
 
 | word | owner | meaning |
@@ -189,6 +189,8 @@ Main's save-state window (0x3E000000).
 | 3 | Main | rx_wr: frames put in the RX ring |
 | 4 | core | rx_rd: frames taken |
 | 5 | Main | MAC bytes 0-5 in 47:0, bit 63 valid |
+| 6 | core | generic bridge configuration: version 1 in 7:0, 3 (8 slots) in 10:8, bit 11 (IP configuration wanted), interface in 14:12 = OSD 19:17, bit 15 clear (no core MAC) |
+| 7 | core | 'MSTRNET1' (0x3154454E5254534D) while the interface is not None, else 0 |
 | 8-15 | Main | IP configuration, 64 bytes, word 8 bit 63 valid |
 | 0x200 + 0x100 n | core | TX slot n = count mod 8: word 0 length in bytes, then the bytes |
 | 0xA00 + 0x100 n | Main | RX slot n, likewise |
@@ -196,9 +198,15 @@ Main's save-state window (0x3E000000).
 - Start: words 1-4 written 0, then word 0 with the next epoch (from 1
   at the core load). Main resets its side on a new epoch or when the
   counters are more than a ring apart.
+- Declaration, for the generic bridge: after the header, word 6 then
+  word 7, again every 200 ms (HB = CLK_HZ / 5) and at once when the
+  OSD interface changes. With the card off or the interface None,
+  word 7 is written 0 and the heartbeat stops. The ring writes, the
+  poll and the declaration share one DDR state machine, so they never
+  interleave.
 - Poll: words 2-15 every 20 us; 2-7 in one burst, then 8-15 one at a
   time, each passed to the card's configuration RAM as four 16-bit
-  halves [lance_link.sv:74, 399-437]. Word 5 with bit 63 set replaces
+  halves [lance_link.sv:80, 435-473]. Word 5 with bit 63 set replaces
   the PROM contents; word 8 bit 63 validates the configuration window.
   The core never writes words 5 or 8-15.
 - TX: the chip's frame is captured whole in a 2 KB buffer, then copied
@@ -206,7 +214,7 @@ Main's save-state window (0x3E000000).
   FCS when they leave the CRC-32 residue and are not copied (DTCR=1
   frames go whole). Dropped: a frame that collided, finds the ring
   full, meets a copy still running, or is over 1540 bytes
-  [lance_link.sv:73, 242].
+  [lance_link.sv:79, 250].
 - RX: when rx_wr != rx_rd the frame is fetched whole, padded with zeros
   to 60 bytes and sent with a computed FCS, 100 quiet bit times after
   the cable was last busy, never while TENA is High; a collision cuts
@@ -224,28 +232,26 @@ Main's save-state window (0x3E000000).
 - `C900_NO_LANCE` leaves the card and `lance_link` out; the OSD row
   stays and reads as None [C900.sv:341, 572-587].
 - Resources: 12 M10K ROM window, MLAB configuration, 4 M10K frame
-  buffers [DEC D-BLD-8; lance_link.sv:99-100].
+  buffers [DEC D-BLD-8; lance_link.sv:107-108].
 
 ## 7. What Main must do
 
-Stock Main_MiSTer polls this kind of ring only for the MacPPC7300 core
-(magic 'PPCE', `support/mac/mac_eth.cpp`), by core name. The C900 ring
-keeps its own magic 'C9EN', so networking needs a Main built with C900
-support that:
+The C900 needs a Main with the generic Ethernet bridge
+(`support/net/generic_net.cpp`, docs/generic-net.md in Main_MiSTer). It
+checks no core name. While word 7 holds 'MSTRNET1' and word 6 is valid
+it:
 
-- recognises the core and its magic, opens the interface the OSD names,
-  and reopens it when the OSD changes;
-- writes word 5 = 00:80:10 (Commodore) + the interface's low three
-  bytes, bit 63 set;
+- opens the interface word 6 names, and reopens it when word 6 changes;
+- writes word 5: 02:4D and bytes 2-5 of eth0's address (wlan0's in
+  wlan0 mode), bit 63 set;
 - takes TX slots as tx_wr advances, puts frames into RX slots and
-  advances rx_wr; resets on a new epoch;
-- writes words 8-15 from MiSTer.ini `[C900]` keys `c900_ip=a.b.c.d[/len]`,
-  `c900_gw`, `c900_server`, `c900_bootfile` (flags static when
-  `c900_ip` parses, else BOOTP).
+  advances rx_wr; resyncs on a new epoch;
+- since word 6 bit 11 is set, writes words 8-15 from the MiSTer.ini keys
+  `net_ip=a.b.c.d[/len]`, `net_gw`, `net_server`, `net_bootfile`
+  (per-core `[C900]` sections apply; static when `net_ip` parses, else
+  BOOTP).
 
-Main runs a per-core binary from MiSTer.ini (`[C900]` `main=<file under
-/media/fat>`), so the stock Main stays for every other core. Without
-such a Main the card still works in loopback (the transceiver echo) and
+Without it the card still works in loopback (the transceiver echo) and
 the ring stays unread.
 
 tap0 reaches only the core. `scripts/mister/c9netsrv.py [--dir D]
@@ -261,7 +267,8 @@ block N"; that is normal.
   recorded from the Go Am7990 by `gen/mkvec.sh`, plus directed `d_*`
   sets written from [TM]) through a Z-Bus model with random /WAIT and a
   cable model; `tb_link` runs `lance_link` against a DDR model with
-  random BUSY and latency; `tb_crom` checks the ROM window.
+  random BUSY and latency, including the word 6-7 declaration
+  and heartbeat; `tb_crom` checks the ROM window.
 - tb_core gate step 16 (`tb/core/gate.sh`): `lance.s` in place of the
   BIOS sends a 32-byte frame to itself in external and internal loopback
   at 6 and 48 MHz: TINT and RINT through vector 0x88, the frame in RAM.
