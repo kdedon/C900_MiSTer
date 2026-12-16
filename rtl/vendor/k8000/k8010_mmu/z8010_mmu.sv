@@ -85,7 +85,8 @@
 // Harness contract (tb/k8010_mmu/mmu_access.h peeks/pokes these by
 // hierarchical name; keep the names or update mmu_access.h in the same change):
 //   mode_reg sar dsc viol_type viol_sn viol_off isn ioffset
-//   bcsr trap_pending viol_captured addr_latched latched_st ack_pending
+//   bcsr trap_pending viol_captured viol_this_instr addr_latched latched_st
+//   ack_pending
 //   desc_bh[64] desc_bl[64] desc_lm[64] desc_at[64] desc_cpui desc_dmai
 
 module z8010_mmu (
@@ -133,6 +134,7 @@ module z8010_mmu (
   logic [7:0]  bcsr;
   logic        trap_pending;
   logic        viol_captured;
+  logic        viol_this_instr;   // VTR's first flag was set by the current instruction
   logic        addr_latched;      // an /AS cycle is open: /AS fell, its /DS has not risen
   logic        ack_pending;       // our trap is the one being acknowledged (identifier phase)
   logic [1:0]  ack_wait;          // CLK rises left before the acknowledge releases /SEGT; 0 = none
@@ -281,14 +283,18 @@ module z8010_mmu (
                  (t_attr[1] & latched_ns) ? 8'h02 :
                  t_attr[3] & ~fetch      ? 8'h10 : 8'h20;
   assign stack = (latched_st == 4'h9) | (latched_st == 4'hB);
+  // Flags set by the instruction that set the first one only OR together;
+  // a first-word fetch starts a later instruction.
+  logic same_instr;
+  assign same_instr = viol_this_instr & ~if1;
   // FATL: a violation (or a normal-mode warning) with VTR already holding one.
   logic fatl;
-  assign fatl = viol_captured & (viol | latched_ns);
+  assign fatl = viol_captured & ~same_instr & (viol | latched_ns);
   // SWW: a system stack push into the warning page while a flag is set.
   logic sys_stack_warn;
   logic sww;
   assign sys_stack_warn = ~viol & ~latched_ns & stack;
-  assign sww = sys_stack_warn & (|viol_type[5:0]) & ~fatl;
+  assign sww = sys_stack_warn & (|viol_type[5:0]) & ~fatl & ~same_instr;
   // The access that sets FATL or SWW still requests a trap. Once FATL is set
   // nothing does; once SWW is set, system stack warnings do not. An access
   // that sets or meets FATL adds no flag beside it.
@@ -405,31 +411,32 @@ module z8010_mmu (
   // ---- one state block: /RESET first, then the strobe and CLK events -----------
   always_ff @(posedge clk) begin
     if (!reset_n) begin
-      sar           <= 6'd0;
-      dsc           <= 2'd0;
-      viol_type     <= 8'h00;
-      viol_sn       <= 7'd0;
-      viol_off      <= 8'h00;
-      isn           <= 7'd0;
-      ioffset       <= 8'h00;
-      bcsr          <= 8'h00;
-      trap_pending  <= 1'b0;
-      viol_captured <= 1'b0;
-      addr_latched  <= 1'b0;
-      latched_st    <= 4'd0;
-      ack_pending   <= 1'b0;
-      ack_wait      <= 2'd0;
-      sup_held      <= 1'b0;
-      sup_instr_hold <= 1'b0;
-      mode_reg      <= {~cs_n, 7'b0};
-      as_low_q      <= 1'b0;
-      ds_low_q      <= 1'b0;
-      pa_drive_q    <= 1'b0;
-      cmd_pending   <= 1'b0;
-      data_q        <= 8'h00;
-      data_drive_q  <= 8'h00;
-      dma_low       <= 2'd0;
-      dma_active    <= 1'b0;
+      sar             <= 6'd0;
+      dsc             <= 2'd0;
+      viol_type       <= 8'h00;
+      viol_sn         <= 7'd0;
+      viol_off        <= 8'h00;
+      isn             <= 7'd0;
+      ioffset         <= 8'h00;
+      bcsr            <= 8'h00;
+      trap_pending    <= 1'b0;
+      viol_captured   <= 1'b0;
+      viol_this_instr <= 1'b0;
+      addr_latched    <= 1'b0;
+      latched_st      <= 4'd0;
+      ack_pending     <= 1'b0;
+      ack_wait        <= 2'd0;
+      sup_held        <= 1'b0;
+      sup_instr_hold  <= 1'b0;
+      mode_reg        <= {~cs_n, 7'b0};
+      as_low_q        <= 1'b0;
+      ds_low_q        <= 1'b0;
+      pa_drive_q      <= 1'b0;
+      cmd_pending     <= 1'b0;
+      data_q          <= 8'h00;
+      data_drive_q    <= 8'h00;
+      dma_low         <= 2'd0;
+      dma_active      <= 1'b0;
     end else begin
       as_low_q <= ~as_n;
       ds_low_q <= ~ds_n;
@@ -509,11 +516,12 @@ module z8010_mmu (
             8'h01: begin sar <= din[5:0]; dsc <= 2'd0; end
             8'h20: dsc <= din[1:0];
             8'h11: begin
-              viol_type     <= 8'h00;
-              viol_captured <= 1'b0;
-              trap_pending  <= 1'b0;
-              sup_held      <= 1'b0;
-              sup_instr_hold <= 1'b0;
+              viol_type       <= 8'h00;
+              viol_captured   <= 1'b0;
+              viol_this_instr <= 1'b0;
+              trap_pending    <= 1'b0;
+              sup_held        <= 1'b0;
+              sup_instr_hold  <= 1'b0;
             end
             8'h13: viol_type[6] <= 1'b0;
             8'h14: viol_type[7] <= 1'b0;
@@ -548,7 +556,8 @@ module z8010_mmu (
 
       // A first-word fetch starts the next instruction and ends the hold.
       if (as_cyc && if1) begin
-        sup_instr_hold <= 1'b0;
+        sup_instr_hold  <= 1'b0;
+        viol_this_instr <= 1'b0;
         if (!viol_captured) begin
           isn     <= sn_clk;
           ioffset <= latched_ad;
@@ -578,10 +587,11 @@ module z8010_mmu (
       if (trap) begin
         viol_type <= vt_next;
         if (!viol_captured) begin
-          viol_sn       <= sn_clk;
-          viol_off      <= latched_ad;
-          bcsr          <= {2'b00, latched_ns, latched_rw, latched_st};
-          viol_captured <= 1'b1;
+          viol_sn         <= sn_clk;
+          viol_off        <= latched_ad;
+          bcsr            <= {2'b00, latched_ns, latched_rw, latched_st};
+          viol_captured   <= 1'b1;
+          viol_this_instr <= 1'b1;
         end
         if (req)
           trap_pending <= 1'b1;
