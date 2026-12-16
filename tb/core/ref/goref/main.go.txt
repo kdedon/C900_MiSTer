@@ -12,6 +12,10 @@
 //     go_hr_tx.md5 is the md5 of its transaction lines as gate.sh
 //     normalises them, go_hr_io.txt its I/O lines at 04xxH
 //   go_hr_tx.md5 re-recorded with the Z8000 model's segmented LDA bit 15 fix
+//   and again with the PC keeping bit 15 of its last segment word (pushed
+//   PC segment words carry it)
+//   The Z8000 model still clears the low byte of a short segmented LDA's
+//   segment word, which the CPU keeps; no reference run executes one
 // Its traces (Z-bus transactions, -pfrom/-pto pins, -ffrom 6508 bus,
 // -hfrom 8049 pins, -cfrom 8716 controller bus) have tb_core twins
 // (+trace, +fdctrace, +hdctrace, +cbus, +dmalog): the first divergence is

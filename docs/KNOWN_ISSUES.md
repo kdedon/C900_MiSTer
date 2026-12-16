@@ -150,6 +150,23 @@ sec. 3; ROADMAP). Expected on a real C900 too; OPEN.
 What to do: do not `sync` while a copy to a floppy runs; let `cp`
 finish, then `sync` and `umount`, and check the size.
 
+## Newer kernels
+
+### OpenCoherent images built before toolchain ad143fa hang at boot
+
+Symptom: the kernel prints its `u-area` line, then hangs; init never
+runs. Cores before k8000 dcaa498 boot the same image.
+
+Cause: like a real Z8001, the CPU keeps the address word's offset byte
+in the segment word of a short segmented LDA (k8000 DECISIONS, silicon
+rows). commodore-900-toolchain before ad143fa emits that LDA for
+`&local` without masking the byte, then compares the result with
+pointers whose low byte is 0. The 1985 compiler masks it (`AND
+Rn,#7F00`), so Coherent 0.7.3 is unaffected.
+
+What to do: use images whose kernel, drivers and userland are built with
+toolchain ad143fa or later.
+
 ## The core's limits
 
 - Writes reach the image up to 0.1 s after the last write, or when the
