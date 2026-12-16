@@ -119,7 +119,8 @@ wire        sd_buff_wr;
 
 wire [64:0] rtc_hps;
 
-hps_io #(.CONF_STR(CONF_STR), .CONF_STR_BRAM(1), .VDNUM(4)) hps_io
+// PS2WE: Main passes Scroll Lock and Num Lock to the core.
+hps_io #(.CONF_STR(CONF_STR), .CONF_STR_BRAM(1), .VDNUM(4), .PS2WE(1)) hps_io
 (
 	.clk_sys(clk_sys),
 	.HPS_BUS(HPS_BUS),

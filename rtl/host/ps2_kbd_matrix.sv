@@ -6,7 +6,7 @@
 // Ctrl keys -> Ctrl, both Alt keys -> LAlt).  The E0 cursor keys, Delete,
 // keypad / and keypad Enter, and the keypad '.', reach the C900's own keys
 // (codes 0x5F-0x62, 0x55, 0x5A, 0x5E, 0x59).  The other E0 navigation keys
-// are the XT keypad keys they replaced.  Codes 0x53 (keypad 00), 0x54
+// and PrtSc are the XT keypad keys they replaced.  Codes 0x53 (keypad 00), 0x54
 // (Help) and 0x5B-0x5D (W1-W3) have no PC key and are not reachable.  While
 // the OSD is open every key is released and events are ignored.
 //
@@ -143,6 +143,7 @@ module ps2_kbd_matrix #(
       {1'b1, 8'h74}: begin hit = 1'b1; idx = 7'd64; end  // C900 61
       {1'b1, 8'h75}: begin hit = 1'b1; idx = 7'd80; end  // C900 5F
       {1'b1, 8'h7A}: begin hit = 1'b1; idx = 7'd33; end  // XT 51
+      {1'b1, 8'h7C}: begin hit = 1'b1; idx = 7'd103; end  // XT 37
       {1'b1, 8'h7D}: begin hit = 1'b1; idx = 7'd2; end  // XT 49
       default: ;
     endcase
