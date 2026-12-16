@@ -58,7 +58,7 @@ assign BUTTONS   = 0;
 
 `include "build_id.v"
 localparam CONF_STR = {
-	"C900;UART9600:4800:2400:1200:300;",
+	"C900;UART9600:4800:2400:1200:300,NET;",
 	"-;",
 	"S0,IMGBIN,Floppy 0;",
 	"S1,IMGBIN,Floppy 1;",
